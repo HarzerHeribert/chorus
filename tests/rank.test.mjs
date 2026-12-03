@@ -56,3 +56,16 @@ test('report names who ran, what it cost and how to continue', () => {
   const r = report({ worker: 'codex', variant: pick(codex), result: { text: 'done', usage: { total: 27531 }, session: 's1' }, steps: [{ kind: 'command', text: 'ls' }], ms: 72000, changes: ' M a.txt' })
   for (const s of ['codex · GPT-6.2-Astra (xhigh) · AA 62', '1:12', '28k tok', '▸ ls', 'resume']) assert.ok(r.includes(s), s)
 })
+
+import { readOnlyCommand } from '../bridge/policy.mjs'
+test('a read-only worker may look the way a reviewer does, and nothing more', () => {
+  for (const ok of ['git diff d1f07651..HEAD', 'git log --oneline -n 35', 'git show HEAD:src/a.ts', 'git status --short', 'ls -la', 'cat a.txt | head -50', 'grep -rn "foo" src | wc -l', 'rg TODO 2>/dev/null', 'find . -name "*.rs" -not -path "./target/*"', 'git diff --stat && git log -3', 'git branch --list', 'git tag -l'])
+    assert.ok(readOnlyCommand(ok), ok)
+  for (const bad of ['rm -rf x', 'git commit -am x', 'git push', 'git checkout main', 'git reset --hard', 'git diff --output=out.txt', 'git -c core.pager=sh log', 'git branch -D x', 'git tag -d v1', 'git remote add a b', 'find . -delete', 'find . -exec rm {} ;', 'cat a > b', 'echo hi >> a', 'ls $(rm x)', 'ls `id`', 'ls & rm x', 'cat a; rm b', 'curl http://x', 'sed -i s/a/b/ f', 'python3 -c "print(1)"', 'ls\nrm x', ''])
+    assert.ok(!readOnlyCommand(bad), bad)
+  const cwd = '/work/p'
+  assert.ok(decide({ access: 'read', cwd, toolCall: { kind: 'execute', args: { CommandLine: 'git diff main..HEAD' } } }).allow)
+  assert.ok(!decide({ access: 'read', cwd, toolCall: { kind: 'execute', args: { CommandLine: 'git commit -am x' } } }).allow)
+  assert.ok(!decide({ access: 'read', cwd, toolCall: { kind: 'execute' } }).allow)
+  assert.ok(decide({ access: 'edit', cwd, toolCall: { kind: 'execute', args: { CommandLine: 'make test' } } }).allow)
+})

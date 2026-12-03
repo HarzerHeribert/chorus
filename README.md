@@ -71,7 +71,7 @@ The same list can be set as `disabled` in the mod's settings. A switched-off mod
 
 ## How it works
 
-Two tools, `ask_codex` and `ask_gemini`, run `bridge/cli.mjs`, which talks JSON-RPC to `codex app-server` or ACP to `agy acp` and streams the worker's steps back. A card under the tool row draws them, folded by default. The `Agent` hook answers a routed spawn with the same worker, so Claude reads it as a subagent that finished. `chorus:codex` and `chorus:gemini` also exist as subagent types for naming a worker directly.
+Two tools, `ask_codex` and `ask_gemini`, run `bridge/cli.mjs`, which talks JSON-RPC to `codex app-server` or ACP to `agy acp` and streams the worker's steps back. A card under the tool row draws them, folded by default. The `Agent` hook answers a routed spawn with the same worker, so Claude reads it as a subagent that finished.
 
 Codex runs with the `workspace-write` sandbox and no approval prompts; Gemini's permission requests are decided by a small policy in `bridge/policy.mjs`. `read_only` limits a worker to looking.
 

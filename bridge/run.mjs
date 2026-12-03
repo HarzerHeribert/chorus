@@ -1,4 +1,4 @@
-// One worker run, whichever door it came through (MCP relay, command line): pick the variant, run, note state.
+// One worker run, whichever door it came through: pick the variant, run, note state.
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { loadCatalog } from './catalog.mjs'

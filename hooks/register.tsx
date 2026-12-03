@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { Run } from '../types'
-import { ASK_SCHEMA, NUDGE, WORKERS, modelList, relaySpec, table, toolDescription, usable } from './agents'
+import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable } from './agents'
 import { filterCatalog, isOff, listing, parsePatterns, pickEffort, tierOf, toggle } from './models.ts'
 import { card, FRAME_MS } from './card'
 import type { Elements } from './card'
@@ -42,7 +42,7 @@ async function refilter($: EngineInterface, opts: Options, full: Catalog | undef
 
 const OFF_TEXT = 'Switched off in chorus (the "disabled" setting or /chorus off). Do not use it.'
 
-/** Tells Claude about what is left: one relay agent type and one ask tool per worker, described from the filtered catalog. */
+/** Tells Claude about what is left: one ask tool per worker, described from the filtered catalog. */
 async function publish($: EngineInterface, opts: Options, catalog: Catalog | undefined, patterns: string[]): Promise<void> {
   const made: string[] = []
   const cfg = configFrom(opts)
@@ -51,8 +51,7 @@ async function publish($: EngineInterface, opts: Options, catalog: Catalog | und
     const wc = catalog?.workers[w]
     if (!usable(wc)) { skipped.push(`${w}: ${wc?.status?.detail ?? 'not usable'}`); continue } // a CLI that is not there is never offered to Claude
     const off = isOff(patterns, w, '')
-    const spec = relaySpec(w, $.plugin.root, wc, opts.listed ?? 4, opts.aaKey ?? '', cfg.geminiCooldownMin, cfg.allowMax)
-    made.push((await $.agent.register(off ? { ...spec, description: OFF_TEXT } : spec)).agent)
+    made.push(`ask_${w}`)
     await $.tool.register({ name: `ask_${w}`, description: off ? OFF_TEXT : toolDescription(w, wc, opts.listed ?? 4, cfg.allowMax), inputSchema: ASK_SCHEMA, isDeferred: false }).catch(() => undefined)
   }
   await note($, `registered ${made.join(', ') || 'nothing'}${skipped.length ? ` · skipped ${skipped.join('; ')}` : ''}${patterns.length ? ` · off: ${patterns.join(', ')}` : ''} (scores: ${catalog?.source ?? 'none'})`)
@@ -130,7 +129,6 @@ export const register: Register = (on, options) => {
   const patterns = () => [...parsePatterns(opts.disabled), ...stored]
   let busy = false // a turn of the main conversation is running
   const queued: string[] = [] // background reports waiting for it to end
-  const calledWorker = new Set<string>() // relay agents that really called their worker
 
   on('session.start', async ($, e, next) => {
     if (opts.enabled === false) return next(e)
@@ -234,16 +232,6 @@ export const register: Register = (on, options) => {
     return r
   }).catch(($, e, next) => next(e))
 
-  for (const w of Object.keys(WORKERS) as Worker[]) {
-    on('tool.call', { tool: named(`mcp__chorus_${w}__run`) }, async ($, e, next) => {
-      const a = e as unknown as { agentId?: string; agent_id?: string; model?: unknown; effort?: unknown }
-      calledWorker.add(a.agentId ?? a.agent_id ?? '')
-      const p = prepare(w, a)
-      if ('refusal' in p) return { deny: p.refusal }
-      return next({ ...e, ...p.patch } as typeof e)
-    }).catch(($, e, next) => next(e))
-  }
-
   on('tool.call', { tool: named('mcp__chorus__steer') }, async ($, e) => {
     const i = e as unknown as { message?: unknown; run?: unknown }
     if (typeof i.message !== 'string' || !i.message.trim()) return { result: 'steer needs a message.' }
@@ -279,16 +267,6 @@ export const register: Register = (on, options) => {
       return <Box />
     }).catch(($, e, next) => next(e))
   }
-
-  // What the main model reads when a chorus agent ends: where the work ran, and a warning when no worker did it.
-  on('agent.report', async ($, e, next) => {
-    const r = await next(e)
-    if (!e.subagentType.startsWith('chorus:') || r.consumed !== undefined) return r
-    if (e.status === 'completed' && !calledWorker.has(e.agentId) && !calledWorker.has('')) {
-      return { ...r, text: `[chorus] The relay never called the ${e.subagentType.slice(7)} worker, so what follows is the relay model's own reply, not Codex's or Gemini's. Do not rely on it: send the task again, or do it yourself.\n\n${r.text}` }
-    }
-    return r
-  }).catch(($, e, next) => next(e))
 
   // nudge: the one mode that speaks on a prompt; auto routes without being told, off does nothing.
   on('prompt.submit', async ($, e, next) => {
