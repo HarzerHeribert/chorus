@@ -3,6 +3,8 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { Run } from '../types'
 import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable } from './agents'
 import { filterCatalog, isOff, listing, parsePatterns, pickEffort, tierOf, toggle } from './models.ts'
+import { applySetting, describeSettings } from './settings.ts'
+import type { Stored } from './settings.ts'
 import { card, FRAME_MS } from './card'
 import type { Elements } from './card'
 import { applyLine, editsOf, newRun } from './live'
@@ -121,8 +123,10 @@ function statusLine(state: State, cfg: Config): string {
 }
 
 export const register: Register = (on, options) => {
-  const opts = options as Options
-  const cfg = configFrom(opts)
+  // Nothing is asked at install: the few settings live in the store and are changed with /chorus set and /chorus key.
+  const opts: Options = { ...(options as Options) }
+  let cfg = configFrom(opts)
+  let settings: Stored = {}
   let full: Catalog | undefined // everything the CLIs offer
   let catalog: Catalog | undefined // without what is switched off: what Claude is told and the router uses
   let stored: string[] = [] // switched off through /chorus, kept across sessions
@@ -132,7 +136,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     if (opts.enabled === false) return next(e)
-    await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. "models" lists them, "off <n|model>" and "on <n|model|all>" switch them; "refresh" re-reads; "open" and "fold" the worker cards' })
+    await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. models, on, off: pick which models are used. settings, set: the few options. key: your Artificial Analysis key. refresh, open, fold.' })
     await $.tool.register({
       name: 'steer',
       description: 'Sends a note to a chorus worker (Codex or Gemini) that is running now, so it changes course without starting over. Use it when a worker you started is heading the wrong way. With no run id it goes to the newest running worker.',
@@ -140,8 +144,14 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     }).catch(() => undefined)
     stored = parsePatterns(await $.store.get('disabled').catch(() => ''))
+    const saved = await $.store.get('settings').catch(() => undefined)
+    settings = saved && typeof saved === 'object' ? (saved as Stored) : {}
+    const key = await $.store.get('aaKey').catch(() => undefined)
+    Object.assign(opts, settings, typeof key === 'string' && key ? { aaKey: key } : {})
+    cfg = configFrom(opts)
     full = await load($, opts, false).catch(async err => { await note($, `load failed: ${String(err?.message ?? err).slice(0, 400)}`); return undefined })
     catalog = await refilter($, opts, full, patterns())
+    if (full && full.source === 'none') $.ui.toast('chorus: models run unranked until you add a free Artificial Analysis key. Get one at artificialanalysis.ai, then /chorus key <key>.')
     return next(e)
   })
 
@@ -152,8 +162,31 @@ export const register: Register = (on, options) => {
       return { text: arg === 'open' ? 'Worker conversations unfolded.' : 'Worker conversations folded.' }
     }
     const [verb = '', ...restWords] = arg.split(/\s+/)
+    if (verb === 'settings') return { text: describeSettings(settings, Boolean(opts.aaKey)) }
+    if (verb === 'set') {
+      const [name = '', ...value] = restWords
+      const r = applySetting(settings, name, value.join(' '))
+      if (!r.ok) return { text: `${r.note}` }
+      settings = r.settings
+      await $.store.set('settings', settings)
+      for (const k of ['routing', 'allowMax', 'effortPolicy', 'codexCutoff', 'geminiCooldownMin', 'minTaskChars', 'listed', 'enabled']) delete opts[k]
+      Object.assign(opts, settings)
+      cfg = configFrom(opts)
+      catalog = await refilter($, opts, full, patterns())
+      return { text: `${r.note}` }
+    }
+    if (verb === 'key') {
+      const k = restWords.join('').trim()
+      if (!k) return { text: `${opts.aaKey ? 'an Artificial Analysis key is set' : 'no Artificial Analysis key yet'}. /chorus key <key> saves one (free at artificialanalysis.ai), /chorus key clear removes it.` }
+      const clear = k === 'clear'
+      await $.store.set('aaKey', clear ? '' : k)
+      if (clear) delete opts.aaKey; else opts.aaKey = k
+      full = await load($, opts, true).catch(async err => { await note($, `load failed: ${String(err?.message ?? err).slice(0, 400)}`); return full })
+      catalog = await refilter($, opts, full, patterns())
+      return { text: clear ? 'key removed; models run unranked.' : `key saved. Scores: ${full?.source ?? 'not loaded'}${full?.error ? ` (${full.error})` : ''}. /chorus shows the ranking.` }
+    }
     if (verb === 'models' || verb === 'on' || verb === 'off') {
-      if (!full) return { text: 'chorus: the catalog is not loaded yet; try /chorus refresh.' }
+      if (!full) return { text: 'the catalog is not loaded yet; try /chorus refresh.' }
       let said = ''
       if (verb !== 'models') {
         const t = toggle(stored, verb, restWords.join(' '), listing(full, patterns()).rows)
@@ -164,7 +197,7 @@ export const register: Register = (on, options) => {
         said = `${t.note}${verb === 'on' && fixed.length ? ` The "disabled" setting still holds: ${fixed.join(', ')}.` : ''}\n`
       }
       const l = listing(full, patterns())
-      return { text: `${said}chorus · models (● on, ○ off) · score from artificialanalysis.ai · price per 1M tokens in/out\n${l.text}\n\n/chorus off <n|model|pattern> · /chorus on <n|model|all> · e.g. off *-luna, off gemini-4-hydrogen:low` }
+      return { text: `${said}models (● on, ○ off) · score from artificialanalysis.ai · price per 1M tokens in/out\n${l.text}\n\n/chorus off <n|model|pattern> · /chorus on <n|model|all> · e.g. off *-luna, off gemini-4-hydrogen:low` }
     }
     const refresh = arg === 'refresh'
     if (refresh || !full) { full = await load($, opts, refresh).catch(async err => { await note($, `load failed: ${String(err?.message ?? err).slice(0, 400)}`); return full }); catalog = await refilter($, opts, full, patterns()) }

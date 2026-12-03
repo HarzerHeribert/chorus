@@ -54,8 +54,8 @@ export const NUDGE = 'chorus: when you would start a subagent for work that stan
 
 /** The /chorus view: each worker's models as bars of their score. */
 export function table(c: Catalog | undefined, limit = 6, status = '', allowMax = false): string {
-  if (!c) return 'chorus: the catalog is not loaded yet.'
-  const lines = [`chorus · scores from artificialanalysis.ai (${c.source}${c.error ? `, ${c.error}` : ''})`]
+  if (!c) return 'the catalog is not loaded yet.'
+  const lines = [`scores from artificialanalysis.ai (${c.source}${c.error ? `, ${c.error}` : ''})`]
   if (status) lines.push(status)
   for (const w of ['codex', 'gemini'] as const) {
     const wc = c.workers[w]

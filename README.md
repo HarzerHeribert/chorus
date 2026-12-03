@@ -21,7 +21,13 @@ You need the CLIs of the accounts you want to use, installed and signed in:
 
 Chorus checks at session start which of them it can use. A CLI that is missing or signed out is never offered to Claude and never routed to; you get one line saying so, and `/chorus` shows each CLI's state. With neither installed, chorus does nothing.
 
-An [Artificial Analysis](https://artificialanalysis.ai/) API key (free) is optional: put it in the mod's `aaKey` setting, as `AA_KEY` in the environment, or in `~/.config/chorus/aa.key`. Without one the CLIs run their own default models.
+Nothing is asked when you install it. It works as soon as the CLIs do.
+
+One optional step makes it better: a free [Artificial Analysis](https://artificialanalysis.ai/) key lets chorus rank the models and pick the strongest. Without one the CLIs run their own default models, and chorus tells you once.
+
+```
+/chorus key <your key>
+```
 
 ## What it does
 
@@ -31,7 +37,7 @@ An [Artificial Analysis](https://artificialanalysis.ai/) API key (free) is optio
 
 **Difficulty follows from the scores.** The `model` hint on Claude's own `Agent` call picks a rung: `haiku` is light work, `sonnet` routine, anything else the best. A rung is the cheapest model within 90% (routine) or 75% (light) of the worker's best score, so the ladder moves with the catalog. Each `ask_*` tool lists its models with score and price, and says which fits which weight of task.
 
-**Max effort is left out on purpose.** `max` (and `ultra`) use up usage limits far faster than the points they add. Automatic picks stop at the best effort below them, and the lists Claude sees leave them out. A call that names `max` still gets it, and `allowMax` turns it back on.
+**Max effort is left out on purpose.** `max` (and `ultra`) use up usage limits far faster than the points they add. Automatic picks stop at the best effort below them, and the lists Claude sees leave them out. A call that names `max` still gets it, and `/chorus set allowMax on` turns it back on.
 
 **Switch off what you don't like.** Everything is on by default.
 
@@ -41,7 +47,7 @@ An [Artificial Analysis](https://artificialanalysis.ai/) API key (free) is optio
 /chorus on all
 ```
 
-The same list can be set as `disabled` in the mod's settings. A switched-off model is not listed to Claude, not routed to, and refused if named.
+A switched-off model is not listed to Claude, not routed to, and refused if named.
 
 **Steer a running worker.** The `steer` tool sends a note to the newest running worker. Codex takes it mid-turn. Gemini has no mid-turn steer in ACP, so chorus cancels its turn and prompts again in the same session; the command it was in the middle of runs again. Every result carries a session id that resumes the worker with its context.
 
@@ -51,23 +57,25 @@ The same list can be set as `disabled` in the mod's settings. A switched-off mod
 |---|---|
 | `/chorus` | routing, account headroom, each CLI's state, the ranked models |
 | `/chorus models`, `on`, `off` | list and switch models |
+| `/chorus settings`, `set` | the few options, in plain words; change one with `/chorus set <name> <value>` |
+| `/chorus key <key>` | save your Artificial Analysis key (`clear` removes it) |
 | `/chorus open`, `fold` | unfold or fold every worker card |
 | `/chorus refresh` | read the catalogs and scores again |
 
 ## Settings
 
+Every one is optional, and `/chorus settings` shows them with what they do. The defaults are the ones to keep.
+
 | Setting | Default | |
 |---|---|---|
 | `routing` | `auto` | `auto`, `nudge` (one reminder line per prompt, Claude decides) or `off` |
-| `disabled` | empty | models, patterns, efforts or workers switched off |
-| `allowMax` | off | let automatic picks run at max or ultra effort |
-| `effortPolicy` | `top` | `top`, or `balanced`: the lowest effort within 5 points of the best (max excluded unless `allowMax`) |
-| `codexCutoff` | `100` | stop routing to Codex at this percent of its weekly window; 100 is no cutoff |
+| `allowMax` | off | let automatic picks run at max effort |
+| `effortPolicy` | `top` | `top`, or `balanced`: the lowest effort within 5 points of the best |
+| `codexCutoff` | `100` | stop routing to Codex at this percent of its weekly window |
 | `geminiCooldownMin` | `60` | minutes to avoid Gemini after it refuses for quota |
 | `minTaskChars` | `240` | spawns shorter than this stay on Claude |
 | `listed` | `4` | models per worker named to Claude |
-| `aaKey` | empty | Artificial Analysis key |
-| `enabled` | on | turn the mod off or on |
+| `enabled` | on | turn chorus off or on without uninstalling |
 
 ## How it works
 
