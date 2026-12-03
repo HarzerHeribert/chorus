@@ -1,0 +1,40 @@
+/** One thing a worker said or did, as the card lists it. */
+export type Ev = {
+  kind: string
+  text: string
+  at: number
+  /** A command or edit that has finished. */
+  done?: boolean
+  exit?: number | null
+  /** The tail of a command's output. */
+  output?: string
+  items?: { status: 'done' | 'doing' | 'todo'; step: string }[]
+}
+
+/** One ask_codex / ask_gemini call as its card draws: live while the worker runs, then its outcome. */
+export type Run = {
+  toolUseId: string
+  worker: 'codex' | 'gemini'
+  /** "gpt-6.2-astra xhigh", known once the bridge has picked. */
+  label: string
+  score: number | null
+  state: 'running' | 'done' | 'failed'
+  startedAt: number
+  endedAt?: number
+  events: Ev[]
+  answer: string
+  tokens: number | null
+  session: string | null
+  readOnly: boolean
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    chorus: {
+      /** This session's worker calls, oldest first. */
+      runs: Run[]
+      /** The calls whose conversation is unfolded, by tool_use_id. */
+      open: string[]
+    }
+  }
+}

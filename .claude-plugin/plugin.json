@@ -1,0 +1,80 @@
+{
+  "name": "chorus",
+  "version": "0.3.0",
+  "description": "Full Codex and Gemini agents as subagents: pick the model per call from each CLI's live catalog, ranked by Artificial Analysis score, with the worker's steps in the native task row under the prompt.",
+  "author": {
+    "name": "HarzerHeribert"
+  },
+  "userConfig": {
+    "enabled": {
+      "type": "boolean",
+      "title": "On",
+      "description": "Turn this mod off or on.",
+      "default": true
+    },
+    "aaKey": {
+      "type": "string",
+      "title": "Artificial Analysis API key",
+      "description": "Free key from artificialanalysis.ai, used to rank models. Without it the CLIs' default models run. AA_KEY in the environment works too.",
+      "default": ""
+    },
+    "listed": {
+      "type": "number",
+      "title": "Models listed to Claude",
+      "description": "How many top-scored models per worker the agent description names.",
+      "default": 4
+    },
+    "routing": {
+      "type": "string",
+      "title": "Routing",
+      "description": "auto: self-contained general-purpose spawns move to Codex or Gemini by themselves, nothing to tell Claude. nudge: one reminder line on each prompt, Claude decides. off: only when Claude names chorus:codex or chorus:gemini.",
+      "default": "auto",
+      "options": [
+        "auto",
+        "nudge",
+        "off"
+      ]
+    },
+    "codexCutoff": {
+      "type": "number",
+      "title": "Codex cutoff, percent of its weekly window",
+      "description": "Stop routing to Codex once its window is this full. 100 means no cutoff: it keeps going until Codex itself refuses.",
+      "default": 100
+    },
+    "geminiCooldownMin": {
+      "type": "number",
+      "title": "Gemini cooldown, minutes",
+      "description": "After Gemini refuses for quota, route elsewhere for this long. Gemini does not report its use, so this is how it is noticed.",
+      "default": 60
+    },
+    "effortPolicy": {
+      "type": "string",
+      "title": "Effort policy",
+      "description": "top: the highest-scoring model and effort. balanced: the lowest effort within 5 points of the top score, which is faster and cheaper.",
+      "default": "top",
+      "options": [
+        "top",
+        "balanced"
+      ]
+    },
+    "minTaskChars": {
+      "type": "number",
+      "title": "Shortest task worth a worker, characters",
+      "description": "Auto leaves shorter spawns on Claude: a lookup or small edit costs more handed off.",
+      "default": 240
+    },
+    "disabled": {
+      "type": "string",
+      "title": "Models switched off",
+      "description": "Comma-separated: a model (gpt-6-luna), a pattern (*-luna), one effort (gemini-4-hydrogen:low), or a whole worker (codex, gemini). Empty keeps every model on. /chorus models lists them and toggles them for you.",
+      "default": ""
+    },
+    "allowMax": {
+      "type": "boolean",
+      "title": "Allow max effort automatically",
+      "description": "Off: automatic picks never run at max or ultra effort, which use up usage limits far faster than the points they add. A call that names max itself still gets it. On: the top score wins, max included.",
+      "default": false
+    }
+  },
+  "types": "./types/index.d.ts"
+}

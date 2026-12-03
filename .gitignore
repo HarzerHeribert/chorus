@@ -1,0 +1,9 @@
+.env
+.env.*
+.DS_Store
+*.log
+node_modules/
+# written by the engine when the mod loads
+.claude-plugin/types/
+# background workers' output files
+.out-*.txt

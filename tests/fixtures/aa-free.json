@@ -1,0 +1,234 @@
+[
+{
+"name": "Gemini 4 Neon (Low)",
+"slug": "gemini-4-neon-low",
+"release_date": "2026-11-18",
+"evaluations": {
+"artificial_analysis_intelligence_index": 44
+}
+},
+{
+"name": "GPT-6.1 Terra (Non-reasoning)",
+"slug": "gpt-6-1-terra-non-reasoning",
+"release_date": "2026-10-26",
+"evaluations": {
+"artificial_analysis_intelligence_index": 30
+}
+},
+{
+"name": "Gemini 4 Carbon (Medium)",
+"slug": "gemini-4-carbon-medium",
+"release_date": "2026-10-28",
+"evaluations": {
+"artificial_analysis_intelligence_index": 58
+}
+},
+{
+"name": "GPT-6.2 Sol (Xhigh)",
+"slug": "gpt-6-2-sol-xhigh",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 56
+}
+},
+{
+"name": "Gemini 4 Neon (Medium)",
+"slug": "gemini-4-neon-medium",
+"release_date": "2026-11-18",
+"evaluations": {
+"artificial_analysis_intelligence_index": 55
+}
+},
+{
+"name": "Gemini 4 Argon (Medium)",
+"slug": "gemini-4-argon-medium",
+"release_date": "2026-09-30",
+"evaluations": {
+"artificial_analysis_intelligence_index": 48
+}
+},
+{
+"name": "GPT-6.2 Astra (Xhigh)",
+"slug": "gpt-6-2-astra-xhigh",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 62
+}
+},
+{
+"name": "GPT-6.2 Astra (Max)",
+"slug": "gpt-6-2-astra",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 62
+}
+},
+{
+"name": "Gemini 4 Neon (Xhigh)",
+"slug": "gemini-4-neon",
+"release_date": "2026-11-18",
+"evaluations": {
+"artificial_analysis_intelligence_index": 62
+}
+},
+{
+"name": "GPT-6.2 Sol (Medium)",
+"slug": "gpt-6-2-sol-medium",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 52
+}
+},
+{
+"name": "Gemini 4 Hydrogen (Low)",
+"slug": "gemini-4-hydrogen-low",
+"release_date": "2026-11-12",
+"evaluations": {
+"artificial_analysis_intelligence_index": 27
+}
+},
+{
+"name": "GPT-6.2 Astra (Medium)",
+"slug": "gpt-6-2-astra-medium",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 57
+}
+},
+{
+"name": "Gemini 4 Carbon (High)",
+"slug": "gemini-4-carbon",
+"release_date": "2026-10-28",
+"evaluations": {
+"artificial_analysis_intelligence_index": 60
+}
+},
+{
+"name": "Gemini 4 Neon (High)",
+"slug": "gemini-4-neon-high",
+"release_date": "2026-11-18",
+"evaluations": {
+"artificial_analysis_intelligence_index": 60
+}
+},
+{
+"name": "GPT-6.2 Sol (Max)",
+"slug": "gpt-6-2-sol",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 57
+}
+},
+{
+"name": "GPT-6.2 Sol (Low)",
+"slug": "gpt-6-2-sol-low",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 41
+}
+},
+{
+"name": "GPT-6.1 Terra (Max)",
+"slug": "gpt-6-1-terra",
+"release_date": "2026-10-26",
+"evaluations": {
+"artificial_analysis_intelligence_index": 51
+}
+},
+{
+"name": "Gemini 4 Carbon (Low)",
+"slug": "gemini-4-carbon-low",
+"release_date": "2026-10-28",
+"evaluations": {
+"artificial_analysis_intelligence_index": 54
+}
+},
+{
+"name": "GPT-6.1 Terra (Medium)",
+"slug": "gpt-6-1-terra-medium",
+"release_date": "2026-10-26",
+"evaluations": {
+"artificial_analysis_intelligence_index": 38
+}
+},
+{
+"name": "GPT-6.1 Terra (Low)",
+"slug": "gpt-6-1-terra-low",
+"release_date": "2026-10-26",
+"evaluations": {
+"artificial_analysis_intelligence_index": 29
+}
+},
+{
+"name": "GPT-6.2 Astra (Low)",
+"slug": "gpt-6-2-astra-low",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 46
+}
+},
+{
+"name": "GPT-6.2 Sol (High)",
+"slug": "gpt-6-2-sol-high",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 55
+}
+},
+{
+"name": "Gemini 4 Argon (High)",
+"slug": "gemini-4-argon",
+"release_date": "2026-09-30",
+"evaluations": {
+"artificial_analysis_intelligence_index": 51
+}
+},
+{
+"name": "Gemini 4 Hydrogen (Xhigh)",
+"slug": "gemini-4-hydrogen",
+"release_date": "2026-11-12",
+"evaluations": {
+"artificial_analysis_intelligence_index": 54
+}
+},
+{
+"name": "Gemini 4 Hydrogen (High)",
+"slug": "gemini-4-hydrogen-high",
+"release_date": "2026-11-12",
+"evaluations": {
+"artificial_analysis_intelligence_index": 51
+}
+},
+{
+"name": "GPT-6.1 Terra (Xhigh)",
+"slug": "gpt-6-1-terra-xhigh",
+"release_date": "2026-10-26",
+"evaluations": {
+"artificial_analysis_intelligence_index": 45
+}
+},
+{
+"name": "GPT-6.1 Terra (High)",
+"slug": "gpt-6-1-terra-high",
+"release_date": "2026-10-26",
+"evaluations": {
+"artificial_analysis_intelligence_index": 43
+}
+},
+{
+"name": "Gemini 4 Hydrogen (Medium)",
+"slug": "gemini-4-hydrogen-medium",
+"release_date": "2026-11-12",
+"evaluations": {
+"artificial_analysis_intelligence_index": 41
+}
+},
+{
+"name": "GPT-6.2 Astra (High)",
+"slug": "gpt-6-2-astra-high",
+"release_date": "2026-11-17",
+"evaluations": {
+"artificial_analysis_intelligence_index": 60
+}
+}
+]

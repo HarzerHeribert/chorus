@@ -1,0 +1,300 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
+import type { Run } from '../types'
+import { ASK_SCHEMA, NUDGE, WORKERS, modelList, relaySpec, table, toolDescription, usable } from './agents'
+import { filterCatalog, isOff, listing, parsePatterns, pickEffort, tierOf, toggle } from './models.ts'
+import { card, FRAME_MS } from './card'
+import type { Elements } from './card'
+import { applyLine, editsOf, newRun } from './live'
+import { completedRecord, launchedRecord } from './record'
+import type { Catalog, Worker } from './agents'
+import { configFrom, decide } from './route'
+import type { Config, Decision, State } from './route'
+
+const RUNS = atom({ plugin: 'chorus', key: 'runs' } as const, [] as Run[])
+const OPEN = atom({ plugin: 'chorus', key: 'open' } as const, [] as string[])
+let frames: Timer | undefined
+
+/** The engine's tool-name type lists only tools it knows; ours are registered at run time. */
+const named = (n: string) => n as unknown as 'Agent'
+
+type Options = Record<string, unknown> & { enabled?: boolean; aaKey?: string; listed?: number }
+
+/** What the mod last did, for finding out why a worker is missing: ~/.cache/chorus/status.txt. */
+async function note($: EngineInterface, text: string): Promise<void> {
+  await $.process.run(['sh', '-c', 'mkdir -p "$HOME/.cache/chorus" && printf "%s\\n" "$CHORUS_NOTE" > "$HOME/.cache/chorus/status.txt"'], { env: { CHORUS_NOTE: `${new Date().toISOString()} ${text}` } }).catch(() => undefined)
+}
+
+/** Reads both CLIs' catalogs, scored by Artificial Analysis, whole: nothing is filtered here. */
+async function load($: EngineInterface, opts: Options, refresh: boolean): Promise<Catalog> {
+  const env: Record<string, string> = opts.aaKey ? { AA_KEY: opts.aaKey } : {}
+  const ran = await $.process.run(['node', `${$.plugin.root}/bridge/catalog.mjs`, ...(refresh ? ['--refresh'] : [])], { env, timeoutMs: 90_000 })
+  if (ran.exitCode !== 0) throw new Error(`catalog exit ${ran.exitCode}: ${ran.stderr.slice(0, 300)}`)
+  return JSON.parse(ran.stdout) as Catalog
+}
+
+/** The filtered view of the full catalog, published to Claude. */
+async function refilter($: EngineInterface, opts: Options, full: Catalog | undefined, patterns: string[]): Promise<Catalog | undefined> {
+  const filtered = full ? filterCatalog(full, patterns) : undefined
+  await publish($, opts, filtered, patterns)
+  return filtered
+}
+
+const OFF_TEXT = 'Switched off in chorus (the "disabled" setting or /chorus off). Do not use it.'
+
+/** Tells Claude about what is left: one relay agent type and one ask tool per worker, described from the filtered catalog. */
+async function publish($: EngineInterface, opts: Options, catalog: Catalog | undefined, patterns: string[]): Promise<void> {
+  const made: string[] = []
+  const cfg = configFrom(opts)
+  const skipped: string[] = []
+  for (const w of Object.keys(WORKERS) as Worker[]) {
+    const wc = catalog?.workers[w]
+    if (!usable(wc)) { skipped.push(`${w}: ${wc?.status?.detail ?? 'not usable'}`); continue } // a CLI that is not there is never offered to Claude
+    const off = isOff(patterns, w, '')
+    const spec = relaySpec(w, $.plugin.root, wc, opts.listed ?? 4, opts.aaKey ?? '', cfg.geminiCooldownMin, cfg.allowMax)
+    made.push((await $.agent.register(off ? { ...spec, description: OFF_TEXT } : spec)).agent)
+    await $.tool.register({ name: `ask_${w}`, description: off ? OFF_TEXT : toolDescription(w, wc, opts.listed ?? 4, cfg.allowMax), inputSchema: ASK_SCHEMA, isDeferred: false }).catch(() => undefined)
+  }
+  await note($, `registered ${made.join(', ') || 'nothing'}${skipped.length ? ` · skipped ${skipped.join('; ')}` : ''}${patterns.length ? ` · off: ${patterns.join(', ')}` : ''} (scores: ${catalog?.source ?? 'none'})`)
+  if (skipped.length > 0) $.ui.toast(`chorus: ${skipped.map(s => s.split(':')[0]).join(' and ')} unavailable (${skipped.map(s => s.split(': ').slice(1).join(': ')).join('; ')}). /chorus shows the details.`)
+}
+
+/** Redraws a few times a second while a worker runs; at rest nothing moves. */
+async function animate($: EngineInterface): Promise<void> {
+  const running = (await read($, RUNS)).some(r => r.state === 'running')
+  if (running && frames === undefined) frames = $.clock.every(FRAME_MS, () => $.ui.invalidate('ui.render'))
+  else if (!running && frames !== undefined) { frames.cancel(); frames = undefined; $.ui.invalidate('ui.render') }
+}
+
+/** ask_codex / ask_gemini: runs the bridge's command line, folds its conversation into the card as it streams, answers with its report. */
+type Asked = { ok: boolean; text: string; tokens: number | null; ms: number; tools: number }
+
+async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string, input: Record<string, unknown>, opts: Options): Promise<Asked> {
+  const task = typeof input.task === 'string' ? input.task : ''
+  if (!task.trim()) return { ok: false, text: 'The task is empty.', tokens: null, ms: 0, tools: 0 }
+  const t0 = Date.now()
+  const readOnly = input.read_only === true
+  const cwd = await $.session.cwd()
+  await update($, RUNS, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now())])
+  await animate($)
+  const req = JSON.stringify({ task, model: input.model, effort: input.effort, edit: !readOnly, resume: input.resume, cwd })
+  const env: Record<string, string> = { CHORUS_GEMINI_COOLDOWN_MIN: String(configFrom(opts).geminiCooldownMin), ...(opts.aaKey ? { AA_KEY: opts.aaKey } : {}) }
+  let report = '', errText = '', buf = '', ok = false, tokens: number | null = null
+  const fold = async (line: string) => {
+    const m = line.includes('"done"') ? (JSON.parse(line) as { done?: { text?: string; ok?: boolean; tokens?: number | null } }).done : undefined
+    if (m?.text) { report = m.text; ok = m.ok !== false; tokens = m.tokens ?? null }
+    await update($, RUNS, list => list.map(r => (r.toolUseId === toolUseId ? applyLine(r, line, Date.now()) : r)))
+  }
+  try {
+    for await (const chunk of $.process.spawn({ argv: ['node', `${$.plugin.root}/bridge/cli.mjs`, '--worker', worker], cwd, env, input: req })) {
+      if (chunk.stream === 'stderr') { errText += chunk.text; continue }
+      buf += chunk.text
+      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.trim()) await fold(line) }
+    }
+    if (buf.trim()) await fold(buf)
+  } catch (err) { errText += String((err as Error)?.message ?? err) }
+  if (!report) {
+    await update($, RUNS, list => list.map(r => (r.toolUseId === toolUseId && r.state === 'running' ? { ...r, state: 'failed' as const, endedAt: Date.now() } : r)))
+    report = `The ${worker} worker did not finish${errText ? `: ${errText.trim().slice(-300)}` : ''}. Do the task yourself or try again.`
+  }
+  await animate($)
+  const mine = (await read($, RUNS)).find(r => r.toolUseId === toolUseId)
+  return { ok, text: report, tokens, ms: Date.now() - t0, tools: mine ? mine.events.filter(x => x.kind === 'command' || x.kind === 'edit').length : 0 }
+}
+
+/** Who got the last task, how full Codex's window is, whether Gemini is cooling down. Empty when unreadable. */
+async function readState($: EngineInterface): Promise<State> {
+  const ran = await $.process.run(['node', `${$.plugin.root}/bridge/state.mjs`, 'read'], { timeoutMs: 40_000 }).catch(() => undefined)
+  try { return ran && ran.exitCode === 0 ? (JSON.parse(ran.stdout) as State) : {} } catch { return {} }
+}
+
+/** The running chorus workers, or one note sent into one of them. */
+async function steer($: EngineInterface, run: string, message: string): Promise<string> {
+  const ran = await $.process.run(['node', `${$.plugin.root}/bridge/runs.mjs`, 'steer', run || 'latest', message], { timeoutMs: 15_000 }).catch(() => undefined)
+  try { return (JSON.parse(ran?.stdout ?? '') as { text: string }).text } catch { return 'chorus could not reach the run registry.' }
+}
+
+function statusLine(state: State, cfg: Config): string {
+  const c = state.codex
+  const codex = c?.usedPercent === undefined ? 'unknown' : `${c.usedPercent}% used${cfg.codexCutoff < 100 ? ` (cutoff ${cfg.codexCutoff}%)` : ''}`
+  const g = state.gemini?.blockedUntil && state.gemini.blockedUntil > Date.now() ? `cooling down for ${Math.ceil((state.gemini.blockedUntil - Date.now()) / 60000)} min` : 'ready'
+  return `routing ${cfg.routing} · effort ${cfg.effortPolicy} · Codex ${codex} · Gemini ${g}${state.last ? ` · last task: ${state.last}` : ''}`
+}
+
+export const register: Register = (on, options) => {
+  const opts = options as Options
+  const cfg = configFrom(opts)
+  let full: Catalog | undefined // everything the CLIs offer
+  let catalog: Catalog | undefined // without what is switched off: what Claude is told and the router uses
+  let stored: string[] = [] // switched off through /chorus, kept across sessions
+  const patterns = () => [...parsePatterns(opts.disabled), ...stored]
+  let busy = false // a turn of the main conversation is running
+  const queued: string[] = [] // background reports waiting for it to end
+  const calledWorker = new Set<string>() // relay agents that really called their worker
+
+  on('session.start', async ($, e, next) => {
+    if (opts.enabled === false) return next(e)
+    await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. "models" lists them, "off <n|model>" and "on <n|model|all>" switch them; "refresh" re-reads; "open" and "fold" the worker cards' })
+    await $.tool.register({
+      name: 'steer',
+      description: 'Sends a note to a chorus worker (Codex or Gemini) that is running now, so it changes course without starting over. Use it when a worker you started is heading the wrong way. With no run id it goes to the newest running worker.',
+      inputSchema: { type: 'object', required: ['message'], properties: { message: { type: 'string', description: 'What the worker should do differently, as you would tell a colleague.' }, run: { type: 'string', description: 'A run id from an earlier steer reply; absent: the newest.' } } },
+      isDeferred: false,
+    }).catch(() => undefined)
+    stored = parsePatterns(await $.store.get('disabled').catch(() => ''))
+    full = await load($, opts, false).catch(async err => { await note($, `load failed: ${String(err?.message ?? err).slice(0, 400)}`); return undefined })
+    catalog = await refilter($, opts, full, patterns())
+    return next(e)
+  })
+
+  on('command.run', { command: 'chorus' }, async ($, e) => {
+    const arg = String((e as { args?: string }).args ?? '').trim()
+    if (arg === 'open' || arg === 'fold') {
+      await update($, OPEN, () => (arg === 'open' ? ['*'] : []))
+      return { text: arg === 'open' ? 'Worker conversations unfolded.' : 'Worker conversations folded.' }
+    }
+    const [verb = '', ...restWords] = arg.split(/\s+/)
+    if (verb === 'models' || verb === 'on' || verb === 'off') {
+      if (!full) return { text: 'chorus: the catalog is not loaded yet; try /chorus refresh.' }
+      let said = ''
+      if (verb !== 'models') {
+        const t = toggle(stored, verb, restWords.join(' '), listing(full, patterns()).rows)
+        stored = t.patterns
+        await $.store.set('disabled', stored.join(','))
+        catalog = await refilter($, opts, full, patterns())
+        const fixed = parsePatterns(opts.disabled)
+        said = `${t.note}${verb === 'on' && fixed.length ? ` The "disabled" setting still holds: ${fixed.join(', ')}.` : ''}\n`
+      }
+      const l = listing(full, patterns())
+      return { text: `${said}chorus · models (● on, ○ off) · score from artificialanalysis.ai · price per 1M tokens in/out\n${l.text}\n\n/chorus off <n|model|pattern> · /chorus on <n|model|all> · e.g. off *-luna, off gemini-4-hydrogen:low` }
+    }
+    const refresh = arg === 'refresh'
+    if (refresh || !full) { full = await load($, opts, refresh).catch(async err => { await note($, `load failed: ${String(err?.message ?? err).slice(0, 400)}`); return full }); catalog = await refilter($, opts, full, patterns()) }
+    return { text: `${table(catalog, 6, statusLine(await readState($), cfg), cfg.allowMax)}${patterns().length ? `\n\nSwitched off: ${patterns().join(', ')} · /chorus models` : ''}` }
+  })
+
+  // The one check every path passes: a model or effort that is switched off is refused, and a call that names no model gets the best one still on.
+  const prepare = (worker: Worker, input: { model?: unknown; effort?: unknown }): { patch: { model?: string; effort?: string } } | { refusal: string } => {
+    const pats = patterns()
+    const label = WORKERS[worker].label
+    if (isOff(pats, worker, '')) return { refusal: `${label} is switched off in chorus. Use the other worker, or do the task yourself.` }
+    const wc = catalog?.workers[worker]
+    if (!usable(wc)) return { refusal: `${label} is not available here: ${wc?.status?.detail ?? 'its CLI is missing'}. Use the other worker, or do the task yourself.` }
+    if (!full || !wc || wc.families.length === 0) return { patch: {} }
+    const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const asked = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined
+    const effort = typeof input.effort === 'string' && input.effort.trim() ? input.effort.trim() : undefined
+    const known = asked === undefined ? undefined : full.workers[worker].families.find(f => norm(f.model) === norm(asked) || norm(f.name) === norm(asked))
+    const modelId = asked === undefined ? wc.best?.model : known?.model ?? asked
+    if (modelId === undefined) return { patch: {} }
+    const enabled = wc.families.find(f => f.model === modelId)
+    if (isOff(pats, worker, modelId, effort) || (known !== undefined && enabled === undefined)) return { refusal: `${asked ?? modelId}${effort ? ` at ${effort}` : ''} is switched off in chorus. ${label} models still on: ${modelList(wc, 12, cfg.allowMax)}.` }
+    const best = enabled ? pickEffort(enabled.efforts, cfg.effortPolicy, cfg.allowMax) : undefined // max is only run when asked for by name
+    return { patch: { model: modelId, ...((effort ?? best) ? { effort: effort ?? best } : {}) } }
+  }
+
+  // auto: a self-contained general-purpose Agent call is answered here, by a worker, with the card under its row.
+  // Claude reads it as a subagent that finished; nothing sits between, no relay model.
+  on('tool.call', { tool: named('Agent') }, async ($, e, next) => {
+    if (cfg.routing !== 'auto' || opts.enabled === false) return next(e)
+    const i = e as unknown as { model?: string; subagent_type?: string; prompt?: string; description?: string; run_in_background?: boolean; team_name?: string; name?: string; tool_use_id: string }
+    const d = decide({ subagentType: i.subagent_type ?? 'general-purpose', prompt: i.prompt ?? '', background: i.run_in_background === true, isTeammate: i.team_name !== undefined, tier: tierOf(i.model) }, cfg, await readState($), catalog, Date.now())
+    if (!d.route) return next(e)
+    const input = { task: i.prompt, model: d.model || undefined, effort: d.effort || undefined, read_only: d.header.includes('read-only') }
+    const note = `[chorus] This subagent ran on ${d.label}${d.score !== null ? ` (AA score ${d.score})` : ''}: a full agent with the same tools, which chorus handed the task to because ${d.why}. Its report follows; read it as you would any subagent's. For more work like it, ask_codex and ask_gemini start such workers directly.`
+    const id = `chorus-${i.tool_use_id.slice(-8)}`
+    const description = i.description ?? 'chorus worker'
+    const finish = async (r: Asked) => {
+      if (!r.ok && r.tokens === null && r.ms < 4000) { await update($, RUNS, list => list.filter(x => x.toolUseId !== i.tool_use_id)); return undefined } // never started: the real subagent runs instead
+      return `${note}\n\n${r.text}`
+    }
+    if (i.run_in_background === true) {
+      const outputFile = `${$.plugin.root}/.out-${id}.txt`
+      await $.process.run(['sh', '-c', ': > "$1"', 'sh', outputFile]).catch(() => undefined)
+      void ask($, d.worker, i.tool_use_id, input, opts).then(async r => {
+        const text = (await finish(r)) ?? r.text
+        await $.process.run(['sh', '-c', 'cat > "$1"', 'sh', outputFile], { stdin: text }).catch(() => undefined)
+        const msg = `[chorus] The background worker "${description}" finished (it ran on ${d.label}).\n\n${text}`
+        if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
+      })
+      return { result: launchedRecord(id, description, i.prompt ?? '', outputFile) as never }
+    }
+    const r = await ask($, d.worker, i.tool_use_id, input, opts)
+    const text = await finish(r)
+    if (text === undefined) return next(e)
+    return { result: completedRecord(id, i.prompt ?? '', text, r.ms, r.tokens, r.tools) as never }
+  }).catch(($, e, next) => next(e))
+
+  // A background worker's report waits for the turn in progress to end, then arrives as a message.
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId !== undefined) return r
+    busy = false
+    if (queued.length > 0) { const text = queued.splice(0).join('\n\n'); await $.prompt.submit({ text }).catch(() => undefined) }
+    return r
+  }).catch(($, e, next) => next(e))
+
+  for (const w of Object.keys(WORKERS) as Worker[]) {
+    on('tool.call', { tool: named(`mcp__chorus_${w}__run`) }, async ($, e, next) => {
+      const a = e as unknown as { agentId?: string; agent_id?: string; model?: unknown; effort?: unknown }
+      calledWorker.add(a.agentId ?? a.agent_id ?? '')
+      const p = prepare(w, a)
+      if ('refusal' in p) return { deny: p.refusal }
+      return next({ ...e, ...p.patch } as typeof e)
+    }).catch(($, e, next) => next(e))
+  }
+
+  on('tool.call', { tool: named('mcp__chorus__steer') }, async ($, e) => {
+    const i = e as unknown as { message?: unknown; run?: unknown }
+    if (typeof i.message !== 'string' || !i.message.trim()) return { result: 'steer needs a message.' }
+    return { result: await steer($, typeof i.run === 'string' ? i.run : '', i.message) }
+  }).catch(($, e, next) => next(e))
+
+  // The live surface: the call itself, no relay. Its card sits under the tool row, folded to one line until opened.
+  for (const w of [...Object.keys(WORKERS), 'agent'] as (Worker | 'agent')[]) {
+    const tool = named(w === 'agent' ? 'Agent' : `mcp__chorus__ask_${w}`)
+    if (w !== 'agent') on('tool.call', { tool }, async ($, e) => {
+      const input = e as unknown as Record<string, unknown>
+      const p = prepare(w, input)
+      if ('refusal' in p) return { deny: p.refusal }
+      return { result: (await ask($, w, e.tool_use_id as string, { ...input, ...p.patch }, opts)).text }
+    }).catch(($, e, next) => next(e))
+    on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {
+      const run = (await read($, RUNS)).find(r => r.toolUseId === e.requestId)
+      if (run === undefined) return next(e)
+      const opened = await read($, OPEN)
+      const open = opened.includes('*') || opened.includes(run.toolUseId) || e.props.isExpanded === true
+      const toggle = () => void update($, OPEN, list => (list.includes(run.toolUseId) ? list.filter(x => x !== run.toolUseId && x !== '*') : [...list.filter(x => x !== '*'), run.toolUseId])).catch(() => undefined)
+      return card($.ui.resolve(e) as unknown as Elements, run, await $.clock.now(), e.viewport?.columns ?? 100, open, toggle)
+    }).catch(($, e, next) => next(e))
+  }
+
+  // The raw report under the card says the same again; the model still reads it, the person sees the card. ctrl+o shows all.
+  for (const w of [...Object.keys(WORKERS), 'agent'] as (Worker | 'agent')[]) {
+    const tool = named(w === 'agent' ? 'Agent' : `mcp__chorus__ask_${w}`)
+    on('ui.render', { component: 'ToolResult', props: { tool } }, async ($, e, next) => {
+      if (e.props.isExpanded === true || e.props.isErrored) return next(e)
+      if (!(await read($, RUNS)).some(r => r.toolUseId === e.requestId)) return next(e)
+      const { Box } = $.ui.resolve(e) as unknown as Elements
+      return <Box />
+    }).catch(($, e, next) => next(e))
+  }
+
+  // What the main model reads when a chorus agent ends: where the work ran, and a warning when no worker did it.
+  on('agent.report', async ($, e, next) => {
+    const r = await next(e)
+    if (!e.subagentType.startsWith('chorus:') || r.consumed !== undefined) return r
+    if (e.status === 'completed' && !calledWorker.has(e.agentId) && !calledWorker.has('')) {
+      return { ...r, text: `[chorus] The relay never called the ${e.subagentType.slice(7)} worker, so what follows is the relay model's own reply, not Codex's or Gemini's. Do not rely on it: send the task again, or do it yourself.\n\n${r.text}` }
+    }
+    return r
+  }).catch(($, e, next) => next(e))
+
+  // nudge: the one mode that speaks on a prompt; auto routes without being told, off does nothing.
+  on('prompt.submit', async ($, e, next) => {
+    busy = true
+    const r = await next(e)
+    if (cfg.routing !== 'nudge' || opts.enabled === false || e.isMeta || e.command || r.drop !== undefined) return r
+    return { ...r, context: [...(r.context ?? []), NUDGE] }
+  }).catch(($, e, next) => next(e))
+}

@@ -1,0 +1,92 @@
+# chorus
+
+Put Codex and Gemini to work inside Claude Code. Chorus hands a task to a full agent on your own ChatGPT or Google account: it reads, edits files and runs commands in your project, and you watch it work under the prompt, folded to one line until you open it.
+
+![One prompt, a Codex worker and a Gemini worker side by side](docs/assets/cards.png)
+
+## Install
+
+In Claude Code:
+
+```
+/plugin install chorus --marketplace HarzerHeribert/chorus
+```
+
+Answer `y` to add the marketplace, then pick a scope. From a shell: `claude plugin install chorus --marketplace HarzerHeribert/chorus`.
+
+You need the CLIs of the accounts you want to use, installed and signed in:
+
+- **Codex**: `codex` (checked with `codex login status`)
+- **Gemini**: Antigravity's `agy`
+
+Chorus checks at session start which of them it can use. A CLI that is missing or signed out is never offered to Claude and never routed to; you get one line saying so, and `/chorus` shows each CLI's state. With neither installed, chorus does nothing.
+
+An [Artificial Analysis](https://artificialanalysis.ai/) API key (free) is optional: put it in the mod's `aaKey` setting, as `AA_KEY` in the environment, or in `~/.config/chorus/aa.key`. Without one the CLIs run their own default models.
+
+## What it does
+
+**Models come from the CLIs, never from a config.** At session start chorus reads each CLI's live model list (`codex debug models`, `agy models`), matches the names against the Artificial Analysis Intelligence Index, and the highest score wins. Claude can name a model and effort per call; one that is not in the catalog yet passes straight through.
+
+**Claude does not have to be told to use it.** With `routing: auto` (the default) a hook on subagent spawns hands self-contained `general-purpose` work to a worker itself. Short tasks, lookups, forks and teammates, and anything leaning on "as we discussed" stay on Claude, as do `Explore` and `Plan`. The worker is the one with room: Codex's weekly window is read over RPC, and Gemini goes on a cooldown after it refuses for quota. If both have room, the higher score wins and a tie alternates.
+
+**Difficulty follows from the scores.** The `model` hint on Claude's own `Agent` call picks a rung: `haiku` is light work, `sonnet` routine, anything else the best. A rung is the cheapest model within 90% (routine) or 75% (light) of the worker's best score, so the ladder moves with the catalog. Each `ask_*` tool lists its models with score and price, and says which fits which weight of task.
+
+**Max effort is left out on purpose.** `max` (and `ultra`) use up usage limits far faster than the points they add. Automatic picks stop at the best effort below them, and the lists Claude sees leave them out. A call that names `max` still gets it, and `allowMax` turns it back on.
+
+**Switch off what you don't like.** Everything is on by default.
+
+```
+/chorus models            every live model: number, score, price, on or off
+/chorus off 5             by number, by model, or by pattern: *-luna, gemini-4-hydrogen:low, codex
+/chorus on all
+```
+
+The same list can be set as `disabled` in the mod's settings. A switched-off model is not listed to Claude, not routed to, and refused if named.
+
+**Steer a running worker.** The `steer` tool sends a note to the newest running worker. Codex takes it mid-turn. Gemini has no mid-turn steer in ACP, so chorus cancels its turn and prompts again in the same session; the command it was in the middle of runs again. Every result carries a session id that resumes the worker with its context.
+
+## Commands
+
+| Command | |
+|---|---|
+| `/chorus` | routing, account headroom, each CLI's state, the ranked models |
+| `/chorus models`, `on`, `off` | list and switch models |
+| `/chorus open`, `fold` | unfold or fold every worker card |
+| `/chorus refresh` | read the catalogs and scores again |
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `routing` | `auto` | `auto`, `nudge` (one reminder line per prompt, Claude decides) or `off` |
+| `disabled` | empty | models, patterns, efforts or workers switched off |
+| `allowMax` | off | let automatic picks run at max or ultra effort |
+| `effortPolicy` | `top` | `top`, or `balanced`: the lowest effort within 5 points of the best (max excluded unless `allowMax`) |
+| `codexCutoff` | `100` | stop routing to Codex at this percent of its weekly window; 100 is no cutoff |
+| `geminiCooldownMin` | `60` | minutes to avoid Gemini after it refuses for quota |
+| `minTaskChars` | `240` | spawns shorter than this stay on Claude |
+| `listed` | `4` | models per worker named to Claude |
+| `aaKey` | empty | Artificial Analysis key |
+| `enabled` | on | turn the mod off or on |
+
+## How it works
+
+Two tools, `ask_codex` and `ask_gemini`, run `bridge/cli.mjs`, which talks JSON-RPC to `codex app-server` or ACP to `agy acp` and streams the worker's steps back. A card under the tool row draws them, folded by default. The `Agent` hook answers a routed spawn with the same worker, so Claude reads it as a subagent that finished. `chorus:codex` and `chorus:gemini` also exist as subagent types for naming a worker directly.
+
+Codex runs with the `workspace-write` sandbox and no approval prompts; Gemini's permission requests are decided by a small policy in `bridge/policy.mjs`. `read_only` limits a worker to looking.
+
+## Limits
+
+- Parallel `Agent` calls are shown by Claude Code as one "agents finished" group, so routed spawns made in parallel run on the workers but get no card. A single call, and the `ask_*` tools, do.
+- Gemini cannot be steered without re-running the command it was in the middle of.
+- Workers edit files under the working directory. Review what they changed.
+
+## Development
+
+```
+claude --plugin-dir .          run it from this folder
+node --test tests/*.test.*     tests
+claude plugin validate .
+```
+
+MIT. Model scores from [artificialanalysis.ai](https://artificialanalysis.ai/). Not affiliated with OpenAI, Google or Anthropic.

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>chorus: Codex and Gemini as Claude Code subagents</title>
+<meta name="description" content="A free mod for Claude Code. Full Codex and Gemini agents on your own accounts, working as subagents, with their steps drawn under the prompt.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">
+<script>(function(d){try{var t=localStorage.getItem('chorus-theme');if(t==='light'||t==='dark')d.setAttribute('data-theme',t)}catch(e){}})(document.documentElement)</script>
+<link rel="preload" href="assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='5.5' cy='8' r='4.5' fill='%2312a37a'/%3E%3Ccircle cx='10.5' cy='8' r='4.5' fill='%237c5cf0' fill-opacity='.85'/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: 'Geist'; src: url('assets/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('assets/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+
+/* Calm zinc greys and hairlines, as on claude-modpack's site. Colour carries meaning: green is Codex, purple is Gemini (Antigravity). */
+:root {
+  --background: #ffffff; --foreground: #09090b; --muted: #f4f4f5; --muted-foreground: #71717a; --muted-strong: #52525b;
+  --border: #e4e4e7; --input: #e4e4e7; --ring: #a1a1aa; --accent: #f4f4f5; --primary: #18181b; --primary-foreground: #fafafa;
+  --codex: #0f9e75; --agy: #6d4ee0; --good: #15803d;
+  --sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --blob-a: #8fe3c0; --blob-b: #c3b4fa; --blob-c: #d9f5e8; --wash: #f7fbf9;
+  --glass: color-mix(in srgb, var(--background) 62%, transparent); --glass-line: color-mix(in srgb, var(--foreground) 9%, transparent);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) { --background: #09090b; --foreground: #fafafa; --muted: #18181b; --muted-foreground: #a1a1aa; --muted-strong: #d4d4d8; --border: #27272a; --input: #3f3f46; --ring: #71717a; --accent: #27272a; --primary: #fafafa; --primary-foreground: #18181b; --codex: #3ddc97; --agy: #b7a4ff; --good: #4ade80; --blob-a: #0f6b4b; --blob-b: #4a35a8; --blob-c: #123d2e; --wash: #07100d; color-scheme: dark; }
+}
+:root[data-theme='dark'] { --background: #09090b; --foreground: #fafafa; --muted: #18181b; --muted-foreground: #a1a1aa; --muted-strong: #d4d4d8; --border: #27272a; --input: #3f3f46; --ring: #71717a; --accent: #27272a; --primary: #fafafa; --primary-foreground: #18181b; --codex: #3ddc97; --agy: #b7a4ff; --good: #4ade80; --blob-a: #0f6b4b; --blob-b: #4a35a8; --blob-c: #123d2e; --wash: #07100d; color-scheme: dark; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 72px; }
+body { margin: 0; background: var(--background); color: var(--foreground); font: 16px/1.7 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+code { font-family: var(--mono); }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 50; background: var(--primary); color: var(--primary-foreground); padding: 8px 14px; border-radius: 8px; }
+.skip:focus { left: 8px; }
+
+/* header */
+.hd { position: sticky; top: 0; z-index: 30; height: 56px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--background) 88%, transparent); backdrop-filter: saturate(1.5) blur(8px); -webkit-backdrop-filter: saturate(1.5) blur(8px); }
+.hd-in { max-width: 1120px; margin: 0 auto; height: 100%; padding: 0 32px; display: flex; align-items: center; gap: 8px; }
+.logo { display: inline-flex; align-items: center; gap: 9px; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; text-decoration: none; }
+.dots { position: relative; display: inline-block; width: 18px; height: 11px; flex: none; }
+.dots::before, .dots::after { content: ''; position: absolute; top: 0; width: 11px; height: 11px; border-radius: 50%; }
+.dots::before { left: 0; background: var(--codex); }
+.dots::after { left: 7px; background: var(--agy); opacity: 0.85; mix-blend-mode: multiply; }
+:root[data-theme='dark'] .dots::after, :root:not([data-theme='light']) .dots::after { mix-blend-mode: screen; }
+@media (prefers-color-scheme: light) { :root:not([data-theme='dark']) .dots::after { mix-blend-mode: multiply; } }
+.hd-tools { margin-left: auto; display: flex; gap: 6px; }
+.ib { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--muted-strong); cursor: pointer; }
+.ib:hover { background: var(--accent); color: var(--foreground); }
+
+/* hero */
+.hero { position: relative; overflow: hidden; isolation: isolate; padding: 96px 0 72px; }
+.bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--wash); }
+.bg i { position: absolute; border-radius: 50%; filter: blur(70px); opacity: 0.8; animation: drift 22s ease-in-out infinite alternate; }
+.bg i:nth-child(1) { width: 52vw; height: 52vw; left: -8vw; top: -22vw; background: var(--blob-a); }
+.bg i:nth-child(2) { width: 46vw; height: 46vw; right: -10vw; top: -8vw; background: var(--blob-b); animation-delay: -7s; }
+.bg i:nth-child(3) { width: 40vw; height: 30vw; left: 30vw; bottom: -18vw; background: var(--blob-c); animation-delay: -13s; }
+@keyframes drift { to { transform: translate3d(4vw, 3vw, 0) scale(1.08); } }
+.bg::after { content: ''; position: absolute; inset: auto 0 0 0; height: 160px; background: linear-gradient(to bottom, transparent, var(--background)); }
+.in { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 5px 13px; border-radius: 999px; font-size: 13px; font-weight: 500; background: var(--glass); border: 1px solid var(--glass-line); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+h1 { font-size: clamp(2.5rem, 6.2vw, 4.6rem); line-height: 1.02; letter-spacing: -0.045em; font-weight: 650; max-width: 13em; margin: 22px 0 22px; text-wrap: balance; }
+h1 .c { color: var(--codex); } h1 .g { color: var(--agy); }
+.sub { font-size: clamp(1.05rem, 1.7vw, 1.28rem); line-height: 1.5; max-width: 32em; margin: 0 0 32px; color: color-mix(in srgb, var(--foreground) 82%, transparent); text-wrap: pretty; }
+
+/* the install line */
+.install { display: flex; align-items: center; gap: 10px; max-width: 700px; padding: 10px 10px 10px 18px; border-radius: 14px; border: 1px solid var(--glass-line); background: color-mix(in srgb, var(--background) 84%, transparent); box-shadow: 0 12px 40px -12px rgba(30, 40, 60, 0.22), 0 0 0 4px var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.install .pr { font-family: var(--mono); color: var(--muted-foreground); user-select: none; }
+.install code { flex: 1; min-width: 0; font-size: 14.5px; letter-spacing: -0.01em; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.install code::-webkit-scrollbar { display: none; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--input); background: var(--background); color: var(--foreground); font: 500 14px var(--sans); cursor: pointer; text-decoration: none; white-space: nowrap; }
+.btn:hover { background: var(--accent); }
+.btn.primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+.btn.primary:hover { opacity: 0.88; background: var(--primary); }
+.btn[data-done] { color: var(--good); }
+.note { margin: 16px 0 0; font-size: 14.5px; color: var(--muted-strong); max-width: 44em; }
+.note code { font-size: 13px; background: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; }
+.links { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 0; }
+
+/* the picture */
+.shot { margin: 56px auto 0; max-width: 1120px; padding: 0 32px; }
+.frame { border-radius: 18px; overflow: hidden; background: #171a21; border: 1px solid var(--border); box-shadow: 0 40px 90px -34px rgba(40, 30, 90, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.04); }
+.frame .bar { display: flex; gap: 7px; align-items: center; height: 32px; padding: 0 14px; background: #1f232c; }
+.frame .bar b { width: 10px; height: 10px; border-radius: 50%; background: #3b4150; }
+.frame img { display: block; width: 100%; height: auto; }
+.shot figcaption { margin: 14px 4px 0; font-size: 14px; color: var(--muted-foreground); }
+.shot figcaption .c { color: var(--codex); font-weight: 500; } .shot figcaption .g { color: var(--agy); font-weight: 500; }
+
+/* three lines */
+.three { list-style: none; max-width: 1120px; margin: 72px auto 0; padding: 0 32px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.three li { position: relative; padding: 24px 24px 26px; border: 1px solid var(--border); border-radius: 18px; background: var(--background); }
+.three li::before { content: ''; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; background: linear-gradient(90deg, var(--codex), var(--agy)); mask: linear-gradient(#000, transparent 70%), linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: intersect, exclude; -webkit-mask-composite: source-in, xor; opacity: 0.9; pointer-events: none; }
+.three b { display: block; font-size: 1.08rem; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 6px; }
+.three span { font-size: 15px; line-height: 1.55; color: var(--muted-strong); }
+.three code { font-size: 13px; }
+
+footer { max-width: 1120px; margin: 88px auto 0; padding: 24px 32px 40px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 13.5px; }
+footer p { margin: 0 0 6px; max-width: 760px; line-height: 1.6; }
+footer b { color: var(--foreground); font-weight: 500; }
+
+@media (max-width: 860px) {
+  .hero { padding: 64px 0 48px; }
+  .hd-in, .in, .shot, .three, footer { padding-left: 18px; padding-right: 18px; }
+  .three { grid-template-columns: 1fr; margin-top: 48px; }
+  .install { flex-direction: column; align-items: stretch; padding: 12px; }
+  .install code { white-space: normal; overflow-wrap: anywhere; }
+  .install .pr { display: none; }
+  .install .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .bg i { animation: none; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="hd">
+  <div class="hd-in">
+    <a class="logo" href="./"><span class="dots" aria-hidden="true"></span>chorus</a>
+    <div class="hd-tools">
+      <a class="ib" href="https://github.com/HarzerHeribert/chorus" aria-label="The repository on GitHub"><svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+      <button class="ib" id="theme" type="button" aria-label="Switch theme"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="title">
+    <div class="bg" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="in">
+      <p class="eyebrow"><span class="dots" aria-hidden="true"></span>A free mod for Claude Code</p>
+      <h1 id="title">Put <span class="c">Codex</span> and <span class="g">Gemini</span> to work inside Claude Code.</h1>
+      <p class="sub">Full agents on your own ChatGPT and Google accounts, working as subagents. You see what they do under the prompt, folded to one line until you open it.</p>
+      <div class="install"><span class="pr" aria-hidden="true">&gt;</span><code id="cmd">/plugin install chorus --marketplace HarzerHeribert/chorus</code><button type="button" class="btn primary" id="copy" aria-label="Copy the install line">Copy</button></div>
+      <p class="note">Paste it into Claude Code and answer <code>y</code>. You need <code>codex</code> and <code>agy</code> installed and signed in.</p>
+      <p class="links"><a class="btn" href="https://github.com/HarzerHeribert/chorus#readme">Read the README</a><a class="btn" href="https://github.com/HarzerHeribert/chorus">View on GitHub</a></p>
+    </div>
+  </section>
+
+  <figure class="shot">
+    <div class="frame"><div class="bar" aria-hidden="true"><b></b><b></b><b></b></div><img src="assets/cards.png" width="1100" height="82" alt="A Claude Code session: one prompt started a Codex worker and a Gemini worker side by side. Each shows as a single line with its model, score, time and tokens, and Claude reports both answers."></div>
+    <figcaption><span class="c">Codex</span> and <span class="g">Gemini</span> side by side in one prompt. Each worker is a single line until you open it with <code>/chorus open</code>.</figcaption>
+  </figure>
+
+  <ul class="three">
+    <li><b>Models picked live</b><span>Read from each CLI when the session starts and ranked by Artificial Analysis score. Switch any off with <code>/chorus off</code>.</span></li>
+    <li><b>Routes by itself</b><span>Self-contained subagent work moves to whichever account has room. No notice on your prompts, nothing to tell Claude.</span></li>
+    <li><b>Steer while it runs</b><span>Send a worker a note mid-task, or continue it later with its session id. Workers edit files and run commands for real.</span></li>
+  </ul>
+</main>
+
+<footer>
+  <p><span class="dots" aria-hidden="true"></span> <b>chorus</b>, MIT licensed. Codex over <code>codex app-server</code>, Gemini over <code>agy acp</code>.</p>
+  <p>Model scores from <a href="https://artificialanalysis.ai/">artificialanalysis.ai</a>. Not affiliated with OpenAI, Google or Anthropic.</p>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement, btn = document.getElementById('theme');
+  btn.addEventListener('click', function () {
+    var dark = root.getAttribute('data-theme') ? root.getAttribute('data-theme') === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    var next = dark ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('chorus-theme', next); } catch (e) {}
+  });
+  var copy = document.getElementById('copy'), cmd = document.getElementById('cmd');
+  copy.addEventListener('click', function () {
+    var text = cmd.textContent, done = function () { copy.textContent = 'Copied'; copy.setAttribute('data-done', ''); setTimeout(function () { copy.textContent = 'Copy'; copy.removeAttribute('data-done'); }, 1600); };
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, fallback); } else { fallback(); }
+    function fallback() { var r = document.createRange(); r.selectNodeContents(cmd); var s = getSelection(); s.removeAllRanges(); s.addRange(r); try { document.execCommand('copy'); done(); } catch (e) {} }
+  });
+})();
+</script>
+</body>
+</html>
