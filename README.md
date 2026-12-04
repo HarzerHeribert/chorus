@@ -89,6 +89,10 @@ Codex runs with the `workspace-write` sandbox and no approval prompts; Gemini's 
 - Gemini cannot be steered without re-running the command it was in the middle of.
 - Workers edit files under the working directory. Review what they changed.
 
+## Roadmap
+
+More workers (Cursor, Copilot, OpenCode and other ACP agents) are researched and parked in [ROADMAP.md](ROADMAP.md).
+
 ## Development
 
 ```
