@@ -55,7 +55,7 @@ A switched-off model is not listed to Claude, not routed to, and refused if name
 
 ## Background workers
 
-A worker called in the foreground belongs to the turn that started it: if you interrupt the turn, or send a message with ctrl+enter, it is stopped. For longer tasks Claude can start it with `background`, which detaches it. The call returns at once, you keep talking to Claude, and the worker's report arrives as a message when it is done.
+A worker called in the foreground belongs to the turn that started it: if you interrupt the turn, or send a message with ctrl+enter, it is stopped. For longer tasks Claude can start it with `background`, which detaches it. The call returns at once, you keep talking to Claude, and the worker's report arrives as a message when it is done. While it runs, a line above the prompt shows each worker with its time and what it is doing now, so it stays in sight after its card has scrolled away.
 
 ## Commands
 

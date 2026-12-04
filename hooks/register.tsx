@@ -5,7 +5,7 @@ import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable, 
 import { filterCatalog, isOff, listing, parsePatterns, pickEffort, tierOf, toggle } from './models.ts'
 import { applySetting, describeSettings } from './settings.ts'
 import type { Stored } from './settings.ts'
-import { card, FRAME_MS } from './card'
+import { band, card, FRAME_MS } from './card'
 import type { Elements } from './card'
 import { applyLine, editsOf, newRun } from './live'
 import { completedRecord, launchedRecord } from './record'
@@ -263,6 +263,13 @@ export const register: Register = (on, options) => {
     busy = false
     if (queued.length > 0) { const text = queued.splice(0).join('\n\n'); await $.prompt.submit({ text }).catch(() => undefined) }
     return r
+  }).catch(($, e, next) => next(e))
+
+  // Running workers stay in sight above the prompt after their cards have scrolled away.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+    const row = band($.ui.resolve(e) as unknown as Elements, await read($, RUNS), await $.clock.now(), e.viewport?.columns ?? 100)
+    return row ?? next(e)
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: named('mcp__chorus__steer') }, async ($, e) => {

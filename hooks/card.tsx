@@ -95,3 +95,28 @@ export function card(el: Elements, r: Run, now: number, width: number, isOpen: b
     </Box>
   )
 }
+
+/** The workers running now, one line each, for the band above the prompt: still in sight when their cards have scrolled away. */
+export function band(el: Elements, runs: Run[], now: number, width: number): RenderElement | undefined {
+  const { Box, Text } = el
+  const live = runs.filter(r => r.state === 'running')
+  if (live.length === 0) return undefined
+  const shown = live.slice(0, 4)
+  return (
+    <Box flexDirection="column">
+      {shown.map(r => {
+        const title = `${NAME[r.worker]}${r.label ? ` · ${r.label}` : ''}`
+        return (
+          <Box key={r.toolUseId} flexDirection="row" gap={1}>
+            <Text color={TONE[r.worker]}>◆</Text>
+            <Text bold color={TONE[r.worker]}>{title}</Text>
+            <Text color="claude">{TURN[Math.floor(now / FRAME_MS) % TURN.length]}</Text>
+            <Text color="subtle">{clock(now - r.startedAt)}</Text>
+            <Text color="subtle" wrap="truncate-end">{`· ${summary(r, now, Math.max(10, width - title.length - 16))}`}</Text>
+          </Box>
+        )
+      })}
+      {live.length > shown.length ? <Text color="subtle">{`+ ${live.length - shown.length} more running`}</Text> : null}
+    </Box>
+  )
+}
