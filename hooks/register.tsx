@@ -278,7 +278,17 @@ export const register: Register = (on, options) => {
       const input = e as unknown as Record<string, unknown>
       const p = prepare(w, input)
       if ('refusal' in p) return { deny: p.refusal }
-      return { result: (await ask($, w, e.tool_use_id as string, { ...input, ...p.patch }, opts)).text }
+      const given = { ...input, ...p.patch }
+      if (input.background === true) {
+        // Detached from this call: an interrupted turn, or a message sent now, does not stop the worker.
+        const label = WORKERS[w].label
+        void ask($, w, e.tool_use_id as string, given, opts).then(async r => {
+          const msg = `[chorus] The background ${label} worker finished.\n\n${r.text}`
+          if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
+        })
+        return { result: `${label} is running this in the background. Do not wait for it: carry on, or end your turn. Its report arrives as a message when it finishes, and steer can redirect it meanwhile.` }
+      }
+      return { result: (await ask($, w, e.tool_use_id as string, given, opts)).text }
     }).catch(($, e, next) => next(e))
     on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {
       const run = (await read($, RUNS)).find(r => r.toolUseId === e.requestId)

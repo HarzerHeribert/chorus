@@ -53,6 +53,10 @@ A switched-off model is not listed to Claude, not routed to, and refused if name
 
 **Steer a running worker.** The `steer` tool sends a note to the newest running worker. Codex takes it mid-turn. Gemini has no mid-turn steer in ACP, so chorus cancels its turn and prompts again in the same session; the command it was in the middle of runs again. Every result carries a session id that resumes the worker with its context.
 
+## Background workers
+
+A worker called in the foreground belongs to the turn that started it: if you interrupt the turn, or send a message with ctrl+enter, it is stopped. For longer tasks Claude can start it with `background`, which detaches it. The call returns at once, you keep talking to Claude, and the worker's report arrives as a message when it is done.
+
 ## Commands
 
 | Command | |

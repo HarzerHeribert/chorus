@@ -36,7 +36,7 @@ export function modelList(c: WorkerCatalog | undefined, limit: number, allowMax 
 
 export function toolDescription(w: Worker, c: WorkerCatalog | undefined, limit: number, allowMax = false): string {
   const { label, account } = WORKERS[w]
-  return `Runs a task on a full ${label} agent on ${account}: it reads, edits files and runs commands in the project and returns its answer, the steps it took and the working tree afterwards. Its conversation draws live under this call, folded to one line until the person opens it. Use it to put another model on work that can be written out completely, or for a second opinion; start several in one step to run them side by side. Models, best Artificial Analysis score first: ${modelList(c, limit, allowMax)}. Leave model and effort out for the best one.${effortNote(allowMax)} ${ladderLine(c)} The worker knows only the task text, so make it stand alone. Set read_only to have it only look. resume takes the session id from an earlier result to continue that worker with its context.`
+  return `Runs a task on a full ${label} agent on ${account}: it reads, edits files and runs commands in the project and returns its answer, the steps it took and the working tree afterwards. Its conversation draws live under this call, folded to one line until the person opens it. Use it to put another model on work that can be written out completely, or for a second opinion; start several in one step to run them side by side. Models, best Artificial Analysis score first: ${modelList(c, limit, allowMax)}. Leave model and effort out for the best one.${effortNote(allowMax)} ${ladderLine(c)} The worker knows only the task text, so make it stand alone. Set read_only to have it only look. Set background for anything that takes more than a minute or two: the call returns at once, the person can keep talking to you, and the report arrives as a message. A call that waits in the foreground is stopped when the person interrupts you. resume takes the session id from an earlier result to continue that worker with its context.`
 }
 
 export const ASK_SCHEMA = {
@@ -47,6 +47,7 @@ export const ASK_SCHEMA = {
     effort: { type: 'string', description: 'Reasoning effort; absent: the best scored one that is not max.' },
     read_only: { type: 'boolean', description: 'true: the worker may only look, not change anything.' },
     resume: { type: 'string', description: 'A session id from an earlier result, to continue that worker.' },
+    background: { type: 'boolean', description: 'true: return at once and let the worker run on its own; its report arrives as a message when it finishes. Use it for anything longer than a minute or two: the person can keep talking to you meanwhile, and sending a message does not stop the worker.' },
   },
 }
 
