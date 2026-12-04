@@ -7,7 +7,10 @@ export async function runCodex({ cwd, model, effort, access = 'edit', task, resu
   let turnId = null
   const abort = () => { if (state.session && turnId) rpc.request('turn/interrupt', { threadId: state.session, turnId }).catch(() => {}) }
   signal?.addEventListener('abort', abort)
-  control.steer = async (text) => { if (!state.session || !turnId) throw new Error('the worker has no turn to steer yet'); await rpc.request('turn/steer', { threadId: state.session, expectedTurnId: turnId, input: [{ type: 'text', text }] }) }
+  // A note sent before the first turn exists is kept and delivered the moment it does, never refused.
+  const early = []
+  const sendNote = (text) => rpc.request('turn/steer', { threadId: state.session, expectedTurnId: turnId, input: [{ type: 'text', text }] })
+  control.steer = async (text) => { if (!state.session || !turnId) { early.push(text); return } await sendNote(text) }
   rpc.requestHandler = async (method) => { throw new Error(`chorus does not answer ${method}; the worker runs with approvals off inside its sandbox`) }
   const done = new Promise((resolve) => rpc.on('turn/completed', resolve))
   rpc.on('item/started', ({ item }) => { if (item.type === 'commandExecution') onEvent({ kind: 'command', text: oneLine(item.command) }) })
@@ -29,6 +32,7 @@ export async function runCodex({ cwd, model, effort, access = 'edit', task, resu
     state.session = t.thread.id
     const started = rpc.request('turn/start', { threadId: state.session, effort: effort || null, input: [{ type: 'text', text: task }] })
     turnId = (await started).turn?.id ?? null
+    for (const note of early.splice(0)) await sendNote(note).catch((e) => onEvent({ kind: 'denied', text: `steer failed: ${e.message}` }))
     const end = await Promise.race([done, rpc.closed.then(() => { throw new Error(`codex exited: ${rpc.stderr.slice(-2).join('').trim()}`) })])
     const status = end?.turn?.status
     if (status && status !== 'completed') state.error ??= `turn ${status}`
