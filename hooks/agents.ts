@@ -51,6 +51,9 @@ export const ASK_SCHEMA = {
   },
 }
 
+/** A worker's report without its Steps block: the card already shows the steps, the message that carries a finished background run does not need them. */
+export const withoutSteps = (text: string): string => text.replace(/\n\nSteps:\n(?: {2}.*\n?)*/, '\n')
+
 export const NUDGE = 'chorus: when you would start a subagent for work that stands alone (a feature from a spec, tests to a target, a review), prefer chorus:codex or chorus:gemini, which spend other accounts. Keep lookups, small edits and anything that depends on this conversation in house.'
 
 /** The /chorus view: each worker's models as bars of their score. */

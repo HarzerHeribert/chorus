@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { Run } from '../types'
-import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable } from './agents'
+import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable, withoutSteps } from './agents'
 import { filterCatalog, isOff, listing, parsePatterns, pickEffort, tierOf, toggle } from './models.ts'
 import { applySetting, describeSettings } from './settings.ts'
 import type { Stored } from './settings.ts'
@@ -245,7 +245,7 @@ export const register: Register = (on, options) => {
       void ask($, d.worker, i.tool_use_id, input, opts).then(async r => {
         const text = (await finish(r)) ?? r.text
         await $.process.run(['sh', '-c', 'cat > "$1"', 'sh', outputFile], { stdin: text }).catch(() => undefined)
-        const msg = `[chorus] The background worker "${description}" finished (it ran on ${d.label}).\n\n${text}`
+        const msg = `[chorus] The background worker "${description}" finished (it ran on ${d.label}; the steps are in its card).\n\n${withoutSteps(text)}`
         if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
       })
       return { result: launchedRecord(id, description, i.prompt ?? '', outputFile) as never }
@@ -283,7 +283,7 @@ export const register: Register = (on, options) => {
         // Detached from this call: an interrupted turn, or a message sent now, does not stop the worker.
         const label = WORKERS[w].label
         void ask($, w, e.tool_use_id as string, given, opts).then(async r => {
-          const msg = `[chorus] The background ${label} worker finished.\n\n${r.text}`
+          const msg = `[chorus] The background ${label} worker finished (the steps are in its card).\n\n${withoutSteps(r.text)}`
           if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
         })
         return { result: `${label} is running this in the background. Do not wait for it: carry on, or end your turn. Its report arrives as a message when it finishes, and steer can redirect it meanwhile.` }

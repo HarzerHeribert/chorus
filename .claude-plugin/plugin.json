@@ -1,6 +1,6 @@
 {
   "name": "chorus",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Full Codex and Gemini agents as subagents: pick the model per call from each CLI's live catalog, ranked by Artificial Analysis score, with the worker's steps in the native task row under the prompt.",
   "author": {
     "name": "HarzerHeribert"
