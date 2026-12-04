@@ -139,8 +139,8 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. models, on, off: pick which models are used. settings, set: the few options. key: your Artificial Analysis key. refresh, open, fold.' })
     await $.tool.register({
       name: 'steer',
-      description: 'Sends a note to a chorus worker (Codex or Gemini) that is running now, so it changes course without starting over. Use it when a worker you started is heading the wrong way. With no run id it goes to the newest running worker.',
-      inputSchema: { type: 'object', required: ['message'], properties: { message: { type: 'string', description: 'What the worker should do differently, as you would tell a colleague.' }, run: { type: 'string', description: 'A run id from an earlier steer reply; absent: the newest.' } } },
+      description: 'Sends a note to a chorus worker (Codex or Gemini) that is running now, so it changes course without starting over. Use it when a worker you started is heading the wrong way. It can be sent at any moment while the worker runs. With several running, name the one you mean in run: codex or gemini (the newest of that worker) or a run id; with nothing named it goes to the newest worker.',
+      inputSchema: { type: 'object', required: ['message'], properties: { message: { type: 'string', description: 'What the worker should do differently, as you would tell a colleague.' }, run: { type: 'string', description: 'Which worker: codex or gemini (its newest run), or a run id from an earlier steer reply; absent: the newest running worker of either.' } } },
       isDeferred: false,
     }).catch(() => undefined)
     stored = parsePatterns(await $.store.get('disabled').catch(() => ''))

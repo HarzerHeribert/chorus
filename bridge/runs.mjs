@@ -39,8 +39,10 @@ export function listRuns() {
 
 export function steerRun(which, text) {
   const runs = listRuns()
-  const hit = !which || which === 'latest' ? runs[0] : runs.find((r) => r.id === which || r.id.startsWith(which))
-  if (!hit) return { ok: false, text: runs.length ? `No run matches "${which}". Running: ${runs.map((r) => `${r.id} (${r.worker})`).join(', ')}` : 'No chorus worker is running.' }
+  // A run id, or a worker's name for the newest run of that worker, so an older worker can be reached without knowing its id.
+  const name = String(which ?? '').toLowerCase()
+  const hit = !name || name === 'latest' ? runs[0] : runs.find((r) => r.id === name || (name.length >= 3 && r.id.startsWith(name))) ?? runs.find((r) => r.worker === name)
+  if (!hit) return { ok: false, text: runs.length ? `No run matches "${which}". Running: ${runs.map((r) => `${r.id} (${r.worker}${r.task ? `: ${r.task}` : ''})`).join('; ')}. Use a run id or codex or gemini.` : 'No chorus worker is running.' }
   fs.appendFileSync(path.join(runsDir(), `${hit.id}.steer`), JSON.stringify(text) + '\n')
   return { ok: true, text: `Sent to ${hit.worker} run ${hit.id}${hit.task ? ` (${hit.task})` : ''}. It reads the note at its next step.` }
 }

@@ -12,6 +12,17 @@ test('state keeps the last worker, Codex window and Gemini cooldown', () => {
   const s = readState()
   assert.equal(s.last, 'gemini'); assert.equal(s.codex.usedPercent, 31); assert.equal(s.codex.limitReached, false); assert.ok(s.gemini.blockedUntil > Date.now())
 })
+test('a run can be steered by the name of its worker, not only by its id', async () => {
+  const a = registerRun({ worker: 'codex', task: 'first' }); await new Promise((r) => setTimeout(r, 15))
+  const b = registerRun({ worker: 'gemini', task: 'second' })
+  const got = []; const stop = watchSteer(a.box, (t) => got.push(t))
+  const hit = steerRun('codex', 'for the older one'); assert.ok(hit.ok && hit.text.includes(a.id), hit.text)
+  assert.ok(steerRun('Gemini', 'for the newer one').text.includes(b.id))
+  const miss = steerRun('cursor', 'x'); assert.equal(miss.ok, false); assert.match(miss.text, /codex or gemini/)
+  await new Promise((r) => setTimeout(r, 1000)); stop()
+  assert.deepEqual(got, ['for the older one'])
+  a.done(); b.done()
+})
 test('quota errors are recognised', () => {
   for (const m of ['429 Too Many Requests', 'RESOURCE_EXHAUSTED', 'You have hit your usage limit', 'rate limit reached']) assert.ok(isQuotaError(m), m)
   assert.ok(!isQuotaError('file not found'))
