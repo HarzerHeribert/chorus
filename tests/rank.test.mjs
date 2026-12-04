@@ -69,3 +69,15 @@ test('a read-only worker may look the way a reviewer does, and nothing more', ()
   assert.ok(!decide({ access: 'read', cwd, toolCall: { kind: 'execute' } }).allow)
   assert.ok(decide({ access: 'edit', cwd, toolCall: { kind: 'execute', args: { CommandLine: 'make test' } } }).allow)
 })
+
+import { aaRows } from '../bridge/catalog.mjs'
+test('with no key and no cache the scores that ship with the mod are used', async () => {
+  const dir = (await import('node:fs')).mkdtempSync((await import('node:os')).tmpdir() + '/chorus-')
+  const saved = { c: process.env.CHORUS_CACHE, a: process.env.AA_KEY, b: process.env.CHORUS_AA_KEY, h: process.env.HOME }
+  process.env.CHORUS_CACHE = dir; delete process.env.AA_KEY; delete process.env.CHORUS_AA_KEY; process.env.HOME = dir
+  try {
+    const r = await aaRows()
+    assert.match(r.source, /^bundled \d{4}-\d\d-\d\d$/)
+    assert.ok(scoreMap(r.rows).size > 50)
+  } finally { for (const [k, v] of [['CHORUS_CACHE', saved.c], ['AA_KEY', saved.a], ['CHORUS_AA_KEY', saved.b], ['HOME', saved.h]]) v === undefined ? delete process.env[k] : (process.env[k] = v) }
+})

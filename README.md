@@ -23,11 +23,13 @@ Chorus checks at session start which of them it can use. A CLI that is missing o
 
 Nothing is asked when you install it. It works as soon as the CLIs do.
 
-One optional step makes it better: a free [Artificial Analysis](https://artificialanalysis.ai/) key lets chorus rank the models and pick the strongest. Without one the CLIs run their own default models, and chorus tells you once.
+A snapshot of the [Artificial Analysis](https://artificialanalysis.ai/) scores ships with the mod, so models are ranked from the first run. The snapshot only knows models AA had scored when it was taken. A model released later shows up in the CLI at once, but stays unscored (and is never picked automatically) until it is scored. A free AA key keeps the scores current, so a new model is ranked within a day without a mod update:
 
 ```
 /chorus key <your key>
 ```
+
+Scores: [artificialanalysis.ai](https://artificialanalysis.ai/).
 
 ## What it does
 

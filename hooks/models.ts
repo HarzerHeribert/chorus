@@ -79,7 +79,7 @@ export function pickEffort(efforts: { effort: string; score: number | null }[], 
   const light = scored.filter(e => !HEAVY.includes(e.effort))
   const pool = (allowMax || light.length === 0 ? scored : light).sort((a, b) => (b.score as number) - (a.score as number) || eRank(a.effort) - eRank(b.effort))
   const top = pool[0]
-  if (!top) return efforts.find(e => allowMax || !HEAVY.includes(e.effort))?.effort ?? efforts[0]?.effort
+  if (!top) return undefined // nothing scored: the CLI's own default, never the lowest rung
   if (policy === 'top') return top.effort
   return pool.filter(e => (e.score as number) >= (top.score as number) - 5).sort((a, b) => eRank(a.effort) - eRank(b.effort))[0]?.effort
 }

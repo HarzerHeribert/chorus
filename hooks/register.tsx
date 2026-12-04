@@ -151,7 +151,7 @@ export const register: Register = (on, options) => {
     cfg = configFrom(opts)
     full = await load($, opts, false).catch(async err => { await note($, `load failed: ${String(err?.message ?? err).slice(0, 400)}`); return undefined })
     catalog = await refilter($, opts, full, patterns())
-    if (full && full.source === 'none') $.ui.toast('chorus: models run unranked until you add a free Artificial Analysis key. Get one at artificialanalysis.ai, then /chorus key <key>.')
+    if (full && full.source.startsWith('bundled')) await note($, `scores: ${full.source}. A free Artificial Analysis key (/chorus key) keeps them current.`)
     return next(e)
   })
 
@@ -216,7 +216,7 @@ export const register: Register = (on, options) => {
     const asked = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined
     const effort = typeof input.effort === 'string' && input.effort.trim() ? input.effort.trim() : undefined
     const known = asked === undefined ? undefined : full.workers[worker].families.find(f => norm(f.model) === norm(asked) || norm(f.name) === norm(asked))
-    const modelId = asked === undefined ? wc.best?.model : known?.model ?? asked
+    const modelId = asked === undefined ? (wc.best?.score != null ? wc.best.model : undefined) : known?.model ?? asked // unscored: the CLI's own default
     if (modelId === undefined) return { patch: {} }
     const enabled = wc.families.find(f => f.model === modelId)
     if (isOff(pats, worker, modelId, effort) || (known !== undefined && enabled === undefined)) return { refusal: `${asked ?? modelId}${effort ? ` at ${effort}` : ''} is switched off in chorus. ${label} models still on: ${modelList(wc, 12, cfg.allowMax)}.` }

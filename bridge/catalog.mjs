@@ -20,13 +20,19 @@ async function aaKey() {
   try { return (await fs.readFile(path.join(os.homedir(), '.config', 'chorus', 'aa.key'), 'utf8')).trim() } catch { return '' }
 }
 
-/** Every page of AA's free model list, from the cache while it is under a day old (or the API is down). */
+// A snapshot of AA's scores ships with the mod, so ranking works with no key. A key keeps it current: it is what
+// brings in a model AA scored after this snapshot was taken.
+async function bundled() {
+  try { const s = JSON.parse(await fs.readFile(new URL('./scores.json', import.meta.url), 'utf8')); return { rows: s.rows, source: `bundled ${s.at}` } } catch { return { rows: [], source: 'none' } }
+}
+
+/** Every page of AA's free model list: live with a key, else the cache, else the snapshot that ships with the mod. */
 export async function aaRows({ refresh = false } = {}) {
   let cached = null
   try { cached = JSON.parse(await fs.readFile(cacheFile(), 'utf8')) } catch {}
   if (cached && !refresh && Date.now() - cached.at < TTL_MS) return { rows: cached.rows, source: 'cache' }
   const key = await aaKey()
-  if (!key) return { rows: cached?.rows ?? [], source: cached ? 'stale' : 'none' }
+  if (!key) return cached ? { rows: cached.rows, source: 'stale' } : bundled()
   try {
     const rows = []
     for (let page = 1; page <= 20; page++) {
@@ -39,7 +45,7 @@ export async function aaRows({ refresh = false } = {}) {
     await fs.writeFile(cacheFile(), JSON.stringify({ at: Date.now(), rows: rows.map(slim) }))
     return { rows, source: 'live' }
   } catch (e) {
-    return { rows: cached?.rows ?? [], source: cached ? 'stale' : 'error', error: String(e.message ?? e) }
+    return { ...(cached ? { rows: cached.rows, source: 'stale' } : await bundled()), error: String(e.message ?? e) }
   }
 }
 const slim = (r) => ({ name: r.name, slug: r.slug, release_date: r.release_date, pricing: r.pricing ? { price_1m_input_tokens: r.pricing.price_1m_input_tokens, price_1m_output_tokens: r.pricing.price_1m_output_tokens } : null, evaluations: { artificial_analysis_intelligence_index: r.evaluations?.artificial_analysis_intelligence_index ?? null } })

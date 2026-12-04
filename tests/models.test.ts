@@ -126,7 +126,7 @@ test('pickEffort leaves max out unless allowed', () => {
   assert.equal(pickEffort([{ effort: 'max', score: 57 }, { effort: 'xhigh', score: 56 }, { effort: 'high', score: 55 }], 'top', true), 'max')
   assert.equal(pickEffort(e, 'balanced', false), 'medium') // lowest effort within 5 points of 62
   assert.equal(pickEffort([{ effort: 'max', score: 28 }], 'top', false), 'max') // nothing else scored: it is all there is
-  assert.equal(pickEffort([{ effort: 'ultra', score: null }, { effort: 'high', score: null }], 'top', false), 'high')
+  assert.equal(pickEffort([{ effort: 'ultra', score: null }, { effort: 'high', score: null }], 'top', false), undefined) // unscored: leave it to the CLI
 })
 test('the effort in a routing decision avoids max by default', () => {
   const c = catalog()
