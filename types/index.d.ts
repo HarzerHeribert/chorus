@@ -37,4 +37,10 @@ declare module 'claude-code' {
       open: string[]
     }
   }
+  interface PluginComponents {
+    chorus: {
+      /** The cards of chorus workers among Agent calls made together, which the engine draws as one group with no row per call. */
+      cards: { text: string; data?: { ids?: string[] } }
+    }
+  }
 }

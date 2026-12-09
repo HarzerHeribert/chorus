@@ -5,10 +5,11 @@ import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable, 
 import { filterCatalog, isOff, listing, parsePatterns, pickEffort, tierOf, toggle } from './models.ts'
 import { applySetting, describeSettings } from './settings.ts'
 import type { Stored } from './settings.ts'
-import { band, card, FRAME_MS } from './card'
+import { band, card, FRAME_MS, NAME } from './card'
 import type { Elements } from './card'
 import { applyLine, editsOf, newRun } from './live'
 import { completedRecord, launchedRecord } from './record'
+import { Holds, sentMidTurn } from './detach'
 import type { Catalog, Worker } from './agents'
 import { configFrom, decide } from './route'
 import type { Config, Decision, State } from './route'
@@ -61,6 +62,9 @@ async function publish($: EngineInterface, opts: Options, catalog: Catalog | und
 }
 
 /** Redraws a few times a second while a worker runs; at rest nothing moves. */
+/** Folds or unfolds one run's card. */
+const toggleOf = ($: EngineInterface, id: string) => () => void update($, OPEN, list => (list.includes(id) ? list.filter(x => x !== id && x !== '*') : [...list.filter(x => x !== '*'), id])).catch(() => undefined)
+
 async function animate($: EngineInterface): Promise<void> {
   const running = (await read($, RUNS)).some(r => r.state === 'running')
   if (running && frames === undefined) frames = $.clock.every(FRAME_MS, () => $.ui.invalidate('ui.render'))
@@ -133,6 +137,8 @@ export const register: Register = (on, options) => {
   const patterns = () => [...parsePatterns(opts.disabled), ...stored]
   let busy = false // a turn of the main conversation is running
   const queued: string[] = [] // background reports waiting for it to end
+  const holds = new Holds() // foreground worker calls that a message from the person ends early
+  const failed = (err: unknown): Asked => ({ ok: false, text: `The worker did not finish: ${String((err as Error)?.message ?? err)}`, tokens: null, ms: 0, tools: 0 })
 
   on('session.start', async ($, e, next) => {
     if (opts.enabled === false) return next(e)
@@ -239,10 +245,11 @@ export const register: Register = (on, options) => {
       if (!r.ok && r.tokens === null && r.ms < 4000) { await update($, RUNS, list => list.filter(x => x.toolUseId !== i.tool_use_id)); return undefined } // never started: the real subagent runs instead
       return `${note}\n\n${r.text}`
     }
-    if (i.run_in_background === true) {
+    // In the background: the call answers at once as a launched agent, and the report arrives as a message.
+    const launch = async (run: Promise<Asked>) => {
       const outputFile = `${$.plugin.root}/.out-${id}.txt`
       await $.process.run(['sh', '-c', ': > "$1"', 'sh', outputFile]).catch(() => undefined)
-      void ask($, d.worker, i.tool_use_id, input, opts).then(async r => {
+      void run.catch(failed).then(async r => {
         const text = (await finish(r)) ?? r.text
         await $.process.run(['sh', '-c', 'cat > "$1"', 'sh', outputFile], { stdin: text }).catch(() => undefined)
         const msg = `[chorus] The background worker "${description}" finished (it ran on ${d.label}; the steps are in its card).\n\n${withoutSteps(text)}`
@@ -250,7 +257,11 @@ export const register: Register = (on, options) => {
       })
       return { result: launchedRecord(id, description, i.prompt ?? '', outputFile) as never }
     }
-    const r = await ask($, d.worker, i.tool_use_id, input, opts)
+    const run = ask($, d.worker, i.tool_use_id, input, opts)
+    if (i.run_in_background === true) return launch(run)
+    // In the foreground until the person sends a message: then it goes on in the background, so the message gets through.
+    const r = await holds.wait(i.tool_use_id, run, failed)
+    if (r === 'detached') return launch(run)
     const text = await finish(r)
     if (text === undefined) return next(e)
     return { result: completedRecord(id, i.prompt ?? '', text, r.ms, r.tokens, r.tools) as never }
@@ -286,24 +297,29 @@ export const register: Register = (on, options) => {
       const p = prepare(w, input)
       if ('refusal' in p) return { deny: p.refusal }
       const given = { ...input, ...p.patch }
+      const label = WORKERS[w].label
+      // Detached from this call: an interrupted turn, or a message sent now, does not stop the worker.
+      const detach = (run: Promise<Asked>) => void run.catch(failed).then(async r => {
+        const msg = `[chorus] The background ${label} worker finished (the steps are in its card).\n\n${withoutSteps(r.text)}`
+        if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
+      })
+      const run = ask($, w, e.tool_use_id as string, given, opts)
       if (input.background === true) {
-        // Detached from this call: an interrupted turn, or a message sent now, does not stop the worker.
-        const label = WORKERS[w].label
-        void ask($, w, e.tool_use_id as string, given, opts).then(async r => {
-          const msg = `[chorus] The background ${label} worker finished (the steps are in its card).\n\n${withoutSteps(r.text)}`
-          if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
-        })
+        detach(run)
         return { result: `${label} is running this in the background. Do not wait for it: carry on, or end your turn. Its report arrives as a message when it finishes, and steer can redirect it meanwhile.` }
       }
-      return { result: (await ask($, w, e.tool_use_id as string, given, opts)).text }
+      // In the foreground until the person sends a message: then it goes on in the background, so the message gets through.
+      const r = await holds.wait(e.tool_use_id as string, run, failed)
+      if (r !== 'detached') return { result: r.text }
+      detach(run)
+      return { result: `The user sent a message while ${label} was working, so chorus moved ${label} to the background to let it through; ${label} is still running this task. Answer the message. Do not start ${label} on this task again: its report arrives as a message when it finishes, and steer can redirect it meanwhile, for example with what the message changes.` }
     }).catch(($, e, next) => next(e))
     on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {
       const run = (await read($, RUNS)).find(r => r.toolUseId === e.requestId)
       if (run === undefined) return next(e)
       const opened = await read($, OPEN)
       const open = opened.includes('*') || opened.includes(run.toolUseId) || e.props.isExpanded === true
-      const toggle = () => void update($, OPEN, list => (list.includes(run.toolUseId) ? list.filter(x => x !== run.toolUseId && x !== '*') : [...list.filter(x => x !== '*'), run.toolUseId])).catch(() => undefined)
-      return card($.ui.resolve(e) as unknown as Elements, run, await $.clock.now(), e.viewport?.columns ?? 100, open, toggle)
+      return card($.ui.resolve(e) as unknown as Elements, run, await $.clock.now(), e.viewport?.columns ?? 100, open, toggleOf($, run.toolUseId))
     }).catch(($, e, next) => next(e))
   }
 
@@ -319,9 +335,36 @@ export const register: Register = (on, options) => {
   }
 
   // nudge: the one mode that speaks on a prompt; auto routes without being told, off does nothing.
+  // Agent calls made together draw as one engine group with no row per call, so no card under them. Once the batch is in,
+  // a notice row the model never reads holds the cards of the chorus ones, live while they run.
+  on('classic.PostToolBatch', async ($, e, next) => {
+    const r = await next(e)
+    const agents = e.tool_calls.filter(c => c.tool_name === 'Agent')
+    if (agents.length < 2 || (e as { agent_id?: string }).agent_id !== undefined) return r
+    const runs = await read($, RUNS)
+    const mine = agents.flatMap(c => runs.filter(x => x.toolUseId === c.tool_use_id))
+    if (mine.length === 0) return r
+    const text = `chorus ran ${mine.length === agents.length ? 'these' : `${mine.length} of these`} ${agents.length} agents: ${mine.map(x => `${NAME[x.worker]} ${x.label}`.trim()).join(', ')}`
+    await $.session.append({ message: { type: 'system', name: 'chorus.cards', content: [{ type: 'text', text }], data: { ids: mine.map(x => x.toolUseId) } } }).catch(() => undefined)
+    return r
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { plugin: 'chorus', component: 'cards' }, async ($, e, next) => {
+    const ids = e.props.data?.ids ?? []
+    const runs = (await read($, RUNS)).filter(x => ids.includes(x.toolUseId))
+    if (runs.length === 0) return next(e) // gone with a restart: the row's text, dim
+    const el = $.ui.resolve(e) as unknown as Elements
+    const opened = await read($, OPEN)
+    const now = await $.clock.now()
+    const width = e.viewport?.columns ?? 100
+    return <el.Box flexDirection="column">{runs.map(run => card(el, run, now, width, opened.includes('*') || opened.includes(run.toolUseId), toggleOf($, run.toolUseId)))}</el.Box>
+  }).catch(($, e, next) => next(e))
+
+  // A message the person sends mid-turn ends any foreground worker call at once, so it reaches Claude now; the workers run on.
   on('prompt.submit', async ($, e, next) => {
     busy = true
     const r = await next(e)
+    if (r.drop === undefined && holds.size > 0 && sentMidTurn(e)) holds.release()
     if (cfg.routing !== 'nudge' || opts.enabled === false || e.isMeta || e.command || r.drop !== undefined) return r
     return { ...r, context: [...(r.context ?? []), NUDGE] }
   }).catch(($, e, next) => next(e))

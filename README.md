@@ -55,7 +55,9 @@ A switched-off model is not listed to Claude, not routed to, and refused if name
 
 ## Background workers
 
-A worker called in the foreground belongs to the turn that started it: if you interrupt the turn, or send a message with ctrl+enter, it is stopped. For longer tasks Claude can start it with `background`, which detaches it. The call returns at once, you keep talking to Claude, and the worker's report arrives as a message when it is done. While it runs, a line above the prompt shows each worker with its time and what it is doing now, so it stays in sight after its card has scrolled away.
+A worker called in the foreground belongs to the turn that started it: if you interrupt the turn, it is stopped. If you send a message while it works, it is not: chorus moves it to the background so your message reaches Claude at once, and its report arrives as a message when it is done (ctrl+x enter, which asks your message to wait for the turn, leaves it in the foreground). For longer tasks Claude can start it with `background`, which detaches it. The call returns at once, you keep talking to Claude, and the worker's report arrives as a message when it is done.
+
+`Agent` calls made together are drawn by Claude Code as one "agents finished" group with no row per call. When chorus ran any of them, a row under the group holds their cards, live while they run. While it runs, a line above the prompt shows each worker with its time and what it is doing now, so it stays in sight after its card has scrolled away.
 
 ## Commands
 
@@ -91,7 +93,6 @@ Codex runs with the `workspace-write` sandbox and no approval prompts; Gemini's 
 
 ## Limits
 
-- Parallel `Agent` calls are shown by Claude Code as one "agents finished" group, so routed spawns made in parallel run on the workers but get no card. A single call, and the `ask_*` tools, do.
 - Gemini cannot be steered without re-running the command it was in the middle of.
 - Workers edit files under the working directory. Review what they changed.
 

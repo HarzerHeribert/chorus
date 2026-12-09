@@ -8,7 +8,7 @@ export type Elements = { Box: ElementConstructor<BoxProps>; Text: ElementConstru
 export const FRAME_MS = 400
 const TURN = ['◐', '◓', '◑', '◒'] as const
 const TONE: Record<Run['worker'], string> = { codex: '#3cc9a5', gemini: '#9a90ff' }
-const NAME: Record<Run['worker'], string> = { codex: 'Codex', gemini: 'Gemini' }
+export const NAME: Record<Run['worker'], string> = { codex: 'Codex', gemini: 'Gemini' }
 const SHOWN_ROWS = 28
 
 export const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
