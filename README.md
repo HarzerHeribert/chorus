@@ -37,7 +37,7 @@ Scores: [artificialanalysis.ai](https://artificialanalysis.ai/).
 
 **Claude does not have to be told to use it.** With `routing: auto` (the default) a hook on subagent spawns hands self-contained `general-purpose` work to a worker itself. Short tasks, lookups, forks and teammates, and anything leaning on "as we discussed" stay on Claude, as do `Explore` and `Plan`. The worker is the one with room: Codex's weekly window is read over RPC, and Gemini goes on a cooldown after it refuses for quota. If both have room, the higher score wins and a tie alternates.
 
-**Difficulty follows from the scores.** The `model` hint on Claude's own `Agent` call picks a rung: `haiku` is light work, `sonnet` routine, anything else the best. A rung is the cheapest model within 90% (routine) or 75% (light) of the worker's best score, so the ladder moves with the catalog. Each `ask_*` tool lists its models with score and price, and says which fits which weight of task.
+**A model Claude names wins.** An `Agent` call that names a model (`opus`, `sonnet`, `haiku`) runs on that Claude model; chorus routes only the calls that name none, to the best worker model. For lighter work Claude picks a worker model itself: each `ask_*` tool lists its models with score and price, and says which fits which weight of task. A rung is the cheapest model within 90% (routine) or 75% (light) of the worker's best score, so the ladder moves with the catalog.
 
 **Max effort is left out on purpose.** `max` (and `ultra`) use up usage limits far faster than the points they add. Automatic picks stop at the best effort below them, and the lists Claude sees leave them out. A call that names `max` still gets it, and `/chorus set allowMax on` turns it back on.
 

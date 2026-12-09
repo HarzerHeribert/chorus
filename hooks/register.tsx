@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { Run } from '../types'
 import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable, withoutSteps } from './agents'
-import { filterCatalog, isOff, listing, parsePatterns, pickEffort, tierOf, toggle } from './models.ts'
+import { filterCatalog, isOff, listing, parsePatterns, pickEffort, toggle } from './models.ts'
 import { applySetting, describeSettings } from './settings.ts'
 import type { Stored } from './settings.ts'
 import { band, card, FRAME_MS, NAME } from './card'
@@ -235,7 +235,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: named('Agent') }, async ($, e, next) => {
     if (cfg.routing !== 'auto' || opts.enabled === false) return next(e)
     const i = e as unknown as { model?: string; subagent_type?: string; prompt?: string; description?: string; run_in_background?: boolean; team_name?: string; name?: string; tool_use_id: string }
-    const d = decide({ subagentType: i.subagent_type ?? 'general-purpose', prompt: i.prompt ?? '', background: i.run_in_background === true, isTeammate: i.team_name !== undefined, tier: tierOf(i.model) }, cfg, await readState($), catalog, Date.now())
+    const d = decide({ subagentType: i.subagent_type ?? 'general-purpose', prompt: i.prompt ?? '', background: i.run_in_background === true, isTeammate: i.team_name !== undefined, model: i.model }, cfg, await readState($), catalog, Date.now())
     if (!d.route) return next(e)
     const input = { task: i.prompt, model: d.model || undefined, effort: d.effort || undefined, read_only: d.header.includes('read-only') }
     const note = `[chorus] This subagent ran on ${d.label}${d.score !== null ? ` (AA score ${d.score})` : ''}: a full agent with the same tools, which chorus handed the task to because ${d.why}. Its report follows; read it as you would any subagent's. For more work like it, ask_codex and ask_gemini start such workers directly.`

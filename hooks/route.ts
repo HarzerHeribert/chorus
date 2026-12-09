@@ -7,7 +7,7 @@ export type Config = { routing: 'auto' | 'nudge' | 'off'; codexCutoff: number; g
 export const DEFAULTS: Config = { routing: 'auto', codexCutoff: 100, geminiCooldownMin: 60, effortPolicy: 'top', minTaskChars: 240, allowMax: false }
 
 export type State = { last?: Worker; codex?: { usedPercent?: number; resetsAt?: number; limitReached?: boolean }; gemini?: { blockedUntil?: number } }
-export type Spawn = { subagentType: string; prompt: string; background?: boolean; fork?: boolean; isTeammate?: boolean; tier?: Tier }
+export type Spawn = { subagentType: string; prompt: string; background?: boolean; fork?: boolean; isTeammate?: boolean; tier?: Tier; model?: string }
 export type Variant = { model: string; effort: string; score: number | null }
 export type Decision =
   | { route: false; why: string }
@@ -83,6 +83,7 @@ export function pickWorker(state: State, catalog: Catalog, cfg: Config, now: num
 export function decide(spawn: Spawn, cfg: Config, state: State, catalog: Catalog | undefined, now: number): Decision {
   if (cfg.routing !== 'auto') return { route: false, why: `routing is ${cfg.routing}` }
   if (!catalog) return { route: false, why: 'the catalog is not loaded' }
+  if (spawn.model) return { route: false, why: `Claude asked for ${spawn.model} by name` } // a choice, not a difficulty
   const cand = candidate(spawn, cfg)
   if (!cand.ok) return { route: false, why: cand.why }
   const tier = spawn.tier ?? 'top'
