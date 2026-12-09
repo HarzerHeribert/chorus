@@ -57,7 +57,9 @@ A switched-off model is not listed to Claude, not routed to, and refused if name
 
 A worker called in the foreground belongs to the turn that started it: if you interrupt the turn, it is stopped. If you send a message while it works, it is not: chorus moves it to the background so your message reaches Claude at once, and its report arrives as a message when it is done (ctrl+x enter, which asks your message to wait for the turn, leaves it in the foreground). For longer tasks Claude can start it with `background`, which detaches it. The call returns at once, you keep talking to Claude, and the worker's report arrives as a message when it is done.
 
-`Agent` calls made together are drawn by Claude Code as one "agents finished" group with no row per call. When chorus ran any of them, a row under the group holds their cards, live while they run. While it runs, a line above the prompt shows each worker with its time and what it is doing now, so it stays in sight after its card has scrolled away.
+`Agent` calls made together are drawn by Claude Code as one "agents finished" group with no row per call. When chorus ran any of them, a row under the group holds their cards, live while they run.
+
+**Watching, steering, stopping, and where a worker works.** Every worker writes a live log, one line per step and its report at the end, to `~/.cache/chorus/logs/<run>.log` (kept a week). A background call's result names the run and its log; for a routed background `Agent` call the log is the output file Claude reads anyway. `steer` redirects a running worker, and `TaskStop` with its run id ends it, as it ends any subagent: the worker winds down and its report so far arrives as usual. `ask_*` takes `cwd`, the folder to work in (a worktree, say), which must exist. An `Agent` call that asks for `isolation: "worktree"` stays on Claude, so it gets the worktree Claude Code makes. While it runs, a line above the prompt shows each worker with its time and what it is doing now, so it stays in sight after its card has scrolled away.
 
 ## Commands
 

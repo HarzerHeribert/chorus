@@ -47,6 +47,7 @@ export const ASK_SCHEMA = {
     effort: { type: 'string', description: 'Reasoning effort; absent: the best scored one that is not max.' },
     read_only: { type: 'boolean', description: 'true: the worker may only look, not change anything.' },
     resume: { type: 'string', description: 'A session id from an earlier result, to continue that worker.' },
+    cwd: { type: 'string', description: 'The folder the worker works in, such as a worktree: absolute, or relative to the session folder. It must exist. Absent: the session folder.' },
     background: { type: 'boolean', description: 'true: return at once and let the worker run on its own; its report arrives as a message when it finishes. Use it for anything longer than a minute or two: the person can keep talking to you meanwhile, and sending a message does not stop the worker.' },
   },
 }

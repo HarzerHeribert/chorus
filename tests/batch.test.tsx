@@ -12,7 +12,7 @@ test('Agent calls made together get one row with the cards of the chorus ones', 
   await $.classic.PostToolBatch({ tool_calls: [agent('toolu_a'), agent('toolu_b'), agent('toolu_c'), { tool_name: 'Read', tool_input: {}, tool_use_id: 'toolu_d' }] })
   const rows = session.appended()
   expect(rows.length).toBe(1)
-  const row = rows[0].message as { type: string; name?: string; data?: { ids: string[] }; content: { text: string }[] }
+  const row = rows[0]!.message as unknown as { type: string; name?: string; data?: { ids: string[] }; content: { text: string }[] }
   expect(row.type).toBe('system')
   expect(row.name).toBe('chorus.cards')
   expect(row.data?.ids).toEqual(['toolu_a', 'toolu_b'])

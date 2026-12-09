@@ -32,6 +32,11 @@ test('balanced takes the lowest effort within 5 of the top', () => {
 test('a worker without scores runs the CLI default', () => {
   assert.deepEqual(chooseVariant([{ model: 'x', effort: 'low', score: null }], 'top'), { model: '', effort: '', score: null })
 })
+test('an Agent call that asks for a worktree stays on Claude', () => {
+  const d = decide({ ...spawn(), isolation: 'worktree' }, DEFAULTS, {}, catalog, NOW)
+  assert.ok(!d.route && d.why === 'Claude asked for isolation: worktree')
+})
+
 test('a model Claude names stays on Claude: only an Agent call with none is routed', () => {
   for (const model of ['opus', 'sonnet', 'haiku']) {
     const d = decide({ ...spawn(), model }, DEFAULTS, {}, catalog, NOW)

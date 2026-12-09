@@ -7,9 +7,11 @@ import { dir } from './state.mjs'
 const runsDir = () => path.join(dir(), 'runs')
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
 
-export function registerRun(info) {
+/** info.id: the run's name, when the caller picked one ([a-z0-9], 3 to 16); otherwise a random one. */
+export function registerRun({ id: wanted, ...info }) {
   fs.mkdirSync(runsDir(), { recursive: true })
-  const id = crypto.randomBytes(3).toString('hex')
+  const free = typeof wanted === 'string' && /^[a-z0-9]{3,16}$/.test(wanted) && !fs.existsSync(path.join(runsDir(), `${wanted}.json`))
+  const id = free ? wanted : crypto.randomBytes(3).toString('hex')
   const rec = path.join(runsDir(), `${id}.json`), box = path.join(runsDir(), `${id}.steer`)
   fs.writeFileSync(rec, JSON.stringify({ id, pid: process.pid, started: Date.now(), ...info })); fs.writeFileSync(box, '')
   return { id, box, done() { for (const f of [rec, box]) { try { fs.unlinkSync(f) } catch {} } } }
@@ -47,8 +49,18 @@ export function steerRun(which, text) {
   return { ok: true, text: `Sent to ${hit.worker} run ${hit.id}${hit.task ? ` (${hit.task})` : ''}. It reads the note at its next step.` }
 }
 
+/** Ends a run by its id (a "chorus-" prefix allowed): its process gets SIGTERM, winds the worker down and reports as usual. */
+export function stopRun(which) {
+  const id = String(which ?? '').toLowerCase().replace(/^chorus-/, '')
+  const hit = id ? listRuns().find((r) => r.id === id) : undefined
+  if (!hit) return { ok: false, text: `No chorus run ${id || '(none named)'} is running: it may have finished already.` }
+  try { process.kill(hit.pid, 'SIGTERM') } catch (e) { return { ok: false, text: `Could not stop run ${id}: ${e.message}` } }
+  return { ok: true, text: `Stopping ${hit.worker} run ${id}${hit.task ? ` (${hit.task})` : ''}: it winds down now, and its report so far arrives as usual.` }
+}
+
 if (process.argv[1] && import.meta.url === new URL(`file://${fs.realpathSync(process.argv[1])}`).href) {
   const [cmd, a, ...rest] = process.argv.slice(2)
   if (cmd === 'list') process.stdout.write(JSON.stringify(listRuns()))
   if (cmd === 'steer') process.stdout.write(JSON.stringify(steerRun(a, rest.join(' '))))
+  if (cmd === 'stop') process.stdout.write(JSON.stringify(stopRun(a)))
 }

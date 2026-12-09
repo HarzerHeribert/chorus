@@ -10,6 +10,7 @@ import type { Elements } from './card'
 import { applyLine, editsOf, newRun } from './live'
 import { completedRecord, launchedRecord } from './record'
 import { Holds, sentMidTurn } from './detach'
+import { folderOf, runIdOf } from './where'
 import type { Catalog, Worker } from './agents'
 import { configFrom, decide } from './route'
 import type { Config, Decision, State } from './route'
@@ -79,10 +80,11 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   if (!task.trim()) return { ok: false, text: 'The task is empty.', tokens: null, ms: 0, tools: 0 }
   const t0 = Date.now()
   const readOnly = input.read_only === true
-  const cwd = await $.session.cwd()
+  const base = await $.session.cwd()
+  const cwd = folderOf(base, input.cwd)
   await update($, RUNS, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now())])
   await animate($)
-  const req = JSON.stringify({ task, model: input.model, effort: input.effort, edit: !readOnly, resume: input.resume, cwd })
+  const req = JSON.stringify({ task, model: input.model, effort: input.effort, edit: !readOnly, resume: input.resume, cwd, run: input.run, log: input.log })
   const env: Record<string, string> = { CHORUS_GEMINI_COOLDOWN_MIN: String(configFrom(opts).geminiCooldownMin), ...(opts.aaKey ? { AA_KEY: opts.aaKey } : {}) }
   let report = '', errText = '', buf = '', ok = false, tokens: number | null = null
   const fold = async (line: string) => {
@@ -91,7 +93,7 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
     await update($, RUNS, list => list.map(r => (r.toolUseId === toolUseId ? applyLine(r, line, Date.now()) : r)))
   }
   try {
-    for await (const chunk of $.process.spawn({ argv: ['node', `${$.plugin.root}/bridge/cli.mjs`, '--worker', worker], cwd, env, input: req })) {
+    for await (const chunk of $.process.spawn({ argv: ['node', `${$.plugin.root}/bridge/cli.mjs`, '--worker', worker], cwd: base, env, input: req })) {
       if (chunk.stream === 'stderr') { errText += chunk.text; continue }
       buf += chunk.text
       for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.trim()) await fold(line) }
@@ -114,6 +116,20 @@ async function readState($: EngineInterface): Promise<State> {
 }
 
 /** The running chorus workers, or one note sent into one of them. */
+/** Ends a running worker by its run id, through the run registry. */
+async function stopRun($: EngineInterface, id: string): Promise<string> {
+  const ran = await $.process.run(['node', `${$.plugin.root}/bridge/runs.mjs`, 'stop', id], { timeoutMs: 15_000 }).catch(() => undefined)
+  try { return (JSON.parse(ran?.stdout ?? '') as { text: string }).text } catch { return 'chorus could not reach the run registry.' }
+}
+
+/** Where a run's live log goes. The file exists, empty, before the worker starts, so it can be read at once. */
+async function logOf($: EngineInterface, id: string): Promise<string> {
+  const cache = (await $.env.get('CHORUS_CACHE')) ?? `${(await $.env.get('HOME')) ?? '/tmp'}/.cache/chorus`
+  const file = `${cache}/logs/${id}.log`
+  await $.process.run(['sh', '-c', 'mkdir -p "$(dirname "$1")" && : > "$1"', 'sh', file]).catch(() => undefined)
+  return file
+}
+
 async function steer($: EngineInterface, run: string, message: string): Promise<string> {
   const ran = await $.process.run(['node', `${$.plugin.root}/bridge/runs.mjs`, 'steer', run || 'latest', message], { timeoutMs: 15_000 }).catch(() => undefined)
   try { return (JSON.parse(ran?.stdout ?? '') as { text: string }).text } catch { return 'chorus could not reach the run registry.' }
@@ -145,7 +161,7 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. models, on, off: pick which models are used. settings, set: the few options. key: your Artificial Analysis key. refresh, open, fold.' })
     await $.tool.register({
       name: 'steer',
-      description: 'Sends a note to a chorus worker (Codex or Gemini) that is running now, so it changes course without starting over. Use it when a worker you started is heading the wrong way. It can be sent at any moment while the worker runs. With several running, name the one you mean in run: codex or gemini (the newest of that worker) or a run id; with nothing named it goes to the newest worker.',
+      description: 'Sends a note to a chorus worker (Codex or Gemini) that is running now, so it changes course without starting over. Use it when a worker you started is heading the wrong way. It can be sent at any moment while the worker runs. With several running, name the one you mean in run: codex or gemini (the newest of that worker) or a run id; with nothing named it goes to the newest worker. To end a worker instead of redirecting it, call TaskStop with its run id.',
       inputSchema: { type: 'object', required: ['message'], properties: { message: { type: 'string', description: 'What the worker should do differently, as you would tell a colleague.' }, run: { type: 'string', description: 'Which worker: codex or gemini (its newest run), or a run id from an earlier steer reply; absent: the newest running worker of either.' } } },
       isDeferred: false,
     }).catch(() => undefined)
@@ -234,12 +250,13 @@ export const register: Register = (on, options) => {
   // Claude reads it as a subagent that finished; nothing sits between, no relay model.
   on('tool.call', { tool: named('Agent') }, async ($, e, next) => {
     if (cfg.routing !== 'auto' || opts.enabled === false) return next(e)
-    const i = e as unknown as { model?: string; subagent_type?: string; prompt?: string; description?: string; run_in_background?: boolean; team_name?: string; name?: string; tool_use_id: string }
-    const d = decide({ subagentType: i.subagent_type ?? 'general-purpose', prompt: i.prompt ?? '', background: i.run_in_background === true, isTeammate: i.team_name !== undefined, model: i.model }, cfg, await readState($), catalog, Date.now())
+    const i = e as unknown as { model?: string; subagent_type?: string; prompt?: string; description?: string; run_in_background?: boolean; team_name?: string; name?: string; isolation?: string; tool_use_id: string }
+    const d = decide({ subagentType: i.subagent_type ?? 'general-purpose', prompt: i.prompt ?? '', background: i.run_in_background === true, isTeammate: i.team_name !== undefined, model: i.model, isolation: i.isolation }, cfg, await readState($), catalog, Date.now())
     if (!d.route) return next(e)
-    const input = { task: i.prompt, model: d.model || undefined, effort: d.effort || undefined, read_only: d.header.includes('read-only') }
+    const rid = runIdOf(i.tool_use_id), id = `chorus-${rid}`
+    const log = await logOf($, rid) // the outputFile of a background call: Claude reads it as the worker goes
+    const input = { task: i.prompt, model: d.model || undefined, effort: d.effort || undefined, read_only: d.header.includes('read-only'), run: rid, log }
     const note = `[chorus] This subagent ran on ${d.label}${d.score !== null ? ` (AA score ${d.score})` : ''}: a full agent with the same tools, which chorus handed the task to because ${d.why}. Its report follows; read it as you would any subagent's. For more work like it, ask_codex and ask_gemini start such workers directly.`
-    const id = `chorus-${i.tool_use_id.slice(-8)}`
     const description = i.description ?? 'chorus worker'
     const finish = async (r: Asked) => {
       if (!r.ok && r.tokens === null && r.ms < 4000) { await update($, RUNS, list => list.filter(x => x.toolUseId !== i.tool_use_id)); return undefined } // never started: the real subagent runs instead
@@ -247,15 +264,13 @@ export const register: Register = (on, options) => {
     }
     // In the background: the call answers at once as a launched agent, and the report arrives as a message.
     const launch = async (run: Promise<Asked>) => {
-      const outputFile = `${$.plugin.root}/.out-${id}.txt`
-      await $.process.run(['sh', '-c', ': > "$1"', 'sh', outputFile]).catch(() => undefined)
       void run.catch(failed).then(async r => {
-        const text = (await finish(r)) ?? r.text
-        await $.process.run(['sh', '-c', 'cat > "$1"', 'sh', outputFile], { stdin: text }).catch(() => undefined)
+        const finished = await finish(r), text = finished ?? r.text
+        if (finished === undefined) await $.process.run(['sh', '-c', 'cat >> "$1"', 'sh', log], { stdin: text }).catch(() => undefined) // never started: the log holds no report
         const msg = `[chorus] The background worker "${description}" finished (it ran on ${d.label}; the steps are in its card).\n\n${withoutSteps(text)}`
         if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
       })
-      return { result: launchedRecord(id, description, i.prompt ?? '', outputFile) as never }
+      return { result: launchedRecord(id, description, i.prompt ?? '', log) as never }
     }
     const run = ask($, d.worker, i.tool_use_id, input, opts)
     if (i.run_in_background === true) return launch(run)
@@ -264,7 +279,7 @@ export const register: Register = (on, options) => {
     if (r === 'detached') return launch(run)
     const text = await finish(r)
     if (text === undefined) return next(e)
-    return { result: completedRecord(id, i.prompt ?? '', text, r.ms, r.tokens, r.tools) as never }
+    return { result: completedRecord(id, i.prompt ?? '', `${text}\n\nFull log: ${log}`, r.ms, r.tokens, r.tools) as never }
   }).catch(($, e, next) => next(e))
 
   // A background worker's report waits for the turn in progress to end, then arrives as a message.
@@ -283,6 +298,17 @@ export const register: Register = (on, options) => {
     return row ?? next(e)
   }).catch(($, e, next) => next(e))
 
+  // TaskStop, which Claude uses to end any subagent, ends a chorus worker too: by its run id, with or without "chorus-".
+  on('tool.call', { tool: named('TaskStop') }, async ($, e, next) => {
+    const i = e as unknown as { task_id?: string; shell_id?: string }
+    const asked = String(i.task_id ?? i.shell_id ?? '')
+    const rid = asked.toLowerCase().replace(/^chorus-/, '')
+    const mine = rid ? (await read($, RUNS)).find(r => runIdOf(r.toolUseId) === rid) : undefined
+    if (mine === undefined && !asked.startsWith('chorus-')) return next(e)
+    const message = mine !== undefined && mine.state !== 'running' ? `The ${NAME[mine.worker]} run ${rid} has already finished.` : await stopRun($, rid)
+    return { result: { message, task_id: asked, task_type: 'chorus_worker' } as never }
+  }).catch(($, e, next) => next(e))
+
   on('tool.call', { tool: named('mcp__chorus__steer') }, async ($, e) => {
     const i = e as unknown as { message?: unknown; run?: unknown }
     if (typeof i.message !== 'string' || !i.message.trim()) return { result: 'steer needs a message.' }
@@ -296,8 +322,13 @@ export const register: Register = (on, options) => {
       const input = e as unknown as Record<string, unknown>
       const p = prepare(w, input)
       if ('refusal' in p) return { deny: p.refusal }
-      const given = { ...input, ...p.patch }
+      const rid = runIdOf(e.tool_use_id as string)
+      const cwd = folderOf(await $.session.cwd(), input.cwd)
+      const log = await logOf($, rid)
+      const given = { ...input, ...p.patch, cwd, run: rid, log }
       const label = WORKERS[w].label
+      const where = `as run ${rid}${typeof input.cwd === 'string' && input.cwd.trim() ? `, in ${cwd}` : ''}`
+      const handles = `To see what it is doing, read its live log ${log}. steer redirects it; TaskStop with task_id ${rid} stops it.`
       // Detached from this call: an interrupted turn, or a message sent now, does not stop the worker.
       const detach = (run: Promise<Asked>) => void run.catch(failed).then(async r => {
         const msg = `[chorus] The background ${label} worker finished (the steps are in its card).\n\n${withoutSteps(r.text)}`
@@ -306,13 +337,13 @@ export const register: Register = (on, options) => {
       const run = ask($, w, e.tool_use_id as string, given, opts)
       if (input.background === true) {
         detach(run)
-        return { result: `${label} is running this in the background. Do not wait for it: carry on, or end your turn. Its report arrives as a message when it finishes, and steer can redirect it meanwhile.` }
+        return { result: `${label} is running this in the background ${where}. Do not wait for it: carry on, or end your turn. Its report arrives as a message when it finishes. ${handles}` }
       }
       // In the foreground until the person sends a message: then it goes on in the background, so the message gets through.
       const r = await holds.wait(e.tool_use_id as string, run, failed)
-      if (r !== 'detached') return { result: r.text }
+      if (r !== 'detached') return { result: `${r.text}\n\nFull log: ${log}` }
       detach(run)
-      return { result: `The user sent a message while ${label} was working, so chorus moved ${label} to the background to let it through; ${label} is still running this task. Answer the message. Do not start ${label} on this task again: its report arrives as a message when it finishes, and steer can redirect it meanwhile, for example with what the message changes.` }
+      return { result: `The user sent a message while ${label} was working, so chorus moved ${label} to the background to let it through; ${label} is still running this task ${where}. Answer the message. Do not start ${label} on this task again: its report arrives as a message when it finishes. ${handles} If the message changes the task, steer it.` }
     }).catch(($, e, next) => next(e))
     on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {
       const run = (await read($, RUNS)).find(r => r.toolUseId === e.requestId)

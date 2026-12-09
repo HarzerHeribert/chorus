@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// chorus-cli: one worker run, its conversation as one JSON object per line on stdout. stdin: { task, model?, effort?, edit?, resume?, cwd? }.
+// chorus-cli: one worker run, its conversation as one JSON object per line on stdout. stdin: { task, model?, effort?, edit?, resume?, cwd?, run?, log? }.
 import { execute } from './run.mjs'
 
 const worker = process.argv[process.argv.indexOf('--worker') + 1]
