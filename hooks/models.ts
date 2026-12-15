@@ -34,8 +34,9 @@ export function isOff(patterns: string[], worker: Worker, model: string, effort?
   })
 }
 
-const effortOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-const eRank = (e: string) => { const i = effortOrder.indexOf(e); return i < 0 ? 99 : i }
+/** Efforts from lightest to heaviest; a tie in score goes to the lighter one. An effort not listed ranks last. */
+export const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent', 'ultra']
+const eRank = (e: string) => { const i = EFFORT_ORDER.indexOf(e); return i < 0 ? 99 : i }
 
 function bestOf(families: Family[], was: WorkerCatalog['best']): WorkerCatalog['best'] {
   let top: { f: Family; e: { effort: string; score: number | null } } | undefined
@@ -68,7 +69,9 @@ export function filterCatalog(c: Catalog, patterns: string[]): Catalog {
 }
 
 /** Efforts that spend usage limits far faster than the score they add; automatic picks leave them out unless allowed. */
-export const HEAVY = ['max', 'ultra']
+// Never picked unless allowed (allowMax): they spend usage limits far faster than they add score.
+// ultra delegates inside the worker; persistent (GPT-6.3) keeps a worker going on long tasks, past a bounded subagent job.
+export const HEAVY = ['max', 'ultra', 'persistent']
 
 /**
  * The effort to run a model at when nobody named one. Heavy efforts are left out unless allowed (and kept if nothing else is scored).

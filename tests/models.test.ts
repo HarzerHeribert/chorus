@@ -118,6 +118,13 @@ test('routing never lands on what is switched off', () => {
 })
 
 import { pickEffort } from '../hooks/models.ts'
+test('GPT-6.3\'s persistent and ultra efforts count as heavy: xhigh is picked, not persistent', () => {
+  const e = [{ effort: 'max', score: 64 }, { effort: 'persistent', score: 63 }, { effort: 'xhigh', score: 62 }, { effort: 'high', score: 61 }, { effort: 'medium', score: 57 }, { effort: 'ultra', score: null }]
+  assert.equal(pickEffort(e, 'top', false), 'xhigh')
+  assert.equal(pickEffort(e, 'balanced', false), 'medium') // the lightest within 5 of xhigh's 62
+  assert.equal(pickEffort(e, 'top', true), 'max')
+})
+
 test('pickEffort leaves max out unless allowed', () => {
   const e = [{ effort: 'max', score: 62 }, { effort: 'xhigh', score: 62 }, { effort: 'high', score: 60 }, { effort: 'medium', score: 57 }, { effort: 'low', score: 46 }]
   assert.equal(pickEffort(e, 'top', false), 'xhigh')

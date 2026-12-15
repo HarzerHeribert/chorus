@@ -1,6 +1,6 @@
 // Pure: whether a spawn should run on another model, on which worker, model and effort. No engine calls in here.
 import type { Catalog, Worker, WorkerCatalog } from './agents'
-import { HEAVY, pickEffort, rung } from './models.ts'
+import { EFFORT_ORDER, HEAVY, pickEffort, rung } from './models.ts'
 import type { Tier } from './models.ts'
 
 export type Config = { routing: 'auto' | 'nudge' | 'off'; codexCutoff: number; geminiCooldownMin: number; effortPolicy: 'top' | 'balanced'; minTaskChars: number; allowMax: boolean }
@@ -26,7 +26,7 @@ export function configFrom(o: Record<string, unknown>): Config {
   }
 }
 
-const ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+const ORDER = EFFORT_ORDER
 const effortRank = (e: string) => { const i = ORDER.indexOf(e); return i < 0 ? 99 : i }
 const LABEL: Record<Worker, string> = { codex: 'Codex', gemini: 'Gemini' }
 

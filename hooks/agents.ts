@@ -23,7 +23,7 @@ const scored = (e: Efforts, allowMax = true) => {
 }
 
 /** Said to Claude beside a model list that leaves max out. */
-export const effortNote = (allowMax: boolean) => (allowMax ? '' : ' Max effort is left out of the list: it uses up usage limits far faster than the points it adds, so ask for it only when the task truly needs it.')
+export const effortNote = (allowMax: boolean) => (allowMax ? '' : ' The max, ultra and persistent efforts are left out of the list: they use up usage limits far faster than the points they add (persistent also keeps a worker going on long tasks), so ask for one only when the task truly needs it.')
 
 /** "gpt-6.2-astra (xhigh 62 · max 62 · high 60)", best model first; unscored models trail without a number. */
 export function modelList(c: WorkerCatalog | undefined, limit: number, allowMax = false): string {
