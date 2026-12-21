@@ -14,6 +14,15 @@ test('a step line names the real command, not the env setup before it', () => {
   for (const [raw, want] of Object.entries(cases)) assert.equal(commandText(raw), want, raw)
 })
 
+test('Codex mixed quoting and timeout wrappers come off down to the real command', () => {
+  // exactly as codex app-server 0.179 reported it on 2026-12-21: single quotes, then the rest in double quotes
+  const app = "/bin/zsh -lc 'unset FOO BAR; export A=$PWD/x B=/tmp; /usr/bin/perl -e '\"'alarm shift; exec @ARGV' 20 /bin/zsh -f -c 'echo \\\"it'\\\"'\\\"'s ok\\\" | wc -c'\""
+  assert.equal(commandText(app), `echo "it'"'"'s ok" | wc -c`.replace(`'"'"'`, "'"))
+  assert.equal(commandText("/bin/zsh -lc 'cd /r && timeout 600 env CI=1 cargo test -p core'"), 'cargo test -p core')
+  assert.equal(commandText("/bin/zsh -lc 'node <<JS\nconsole.log(1)\nJS'"), 'node <<JS …')
+  assert.equal(commandText("/bin/zsh -lc 'git commit -m \"add notes\"'"), 'git commit -m "add notes"')
+})
+
 test('the usage line is the account level with this run apart, so it is never read as the run cost', () => {
   const at = (p) => ({ primary: { usedPercent: p, windowDurationMins: 10080, resetsAt: 1798336422 } })
   assert.match(usageLine('Codex', at(6), at(7)), /^Codex weekly limit: 7% used, resets .+ · this run ≈ 1%$/)

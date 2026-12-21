@@ -87,7 +87,7 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   const readOnly = input.read_only === true
   const base = await $.session.cwd()
   const cwd = folderOf(base, input.cwd)
-  const title = typeof input.description === 'string' && input.description.trim() ? input.description.trim().slice(0, 60) : task.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
+  const title = typeof input.description === 'string' && input.description.trim() ? input.description.trim().slice(0, 60) : `run ${runIdOf(toolUseId)}` // a task's first words name it badly
   const guess = typeof input.expected_minutes === 'number' && input.expected_minutes > 0 ? input.expected_minutes * 60_000 : undefined
   await update($, RUNS, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now(), { title, expectedMs: guess, background: input.background === true })])
   await animate($)

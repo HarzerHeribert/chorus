@@ -40,7 +40,7 @@ export function toolDescription(w: Worker, c: WorkerCatalog | undefined, limit: 
 }
 
 export const ASK_SCHEMA = {
-  type: 'object', required: ['task'],
+  type: 'object', required: ['task', 'description'],
   properties: {
     task: { type: 'string', description: 'The whole task, standing alone: goal, files, constraints, what done means.' },
     description: { type: 'string', description: 'A short (3-5 word) name for the task, shown to the person while it runs.' },

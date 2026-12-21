@@ -40,17 +40,57 @@ const VALUE = `("[^"]*"|'[^']*'|[^\\s"']+)+`
 const SETUP = new RegExp(`^(unset|export|cd|pushd|popd|source|\\.|set|ulimit|umask|trap|true|:)(\\s|$)|^eval "\\$\\(|^[A-Za-z_][A-Za-z0-9_]*=${VALUE}?$`)
 const ASSIGN = new RegExp(`^([A-Za-z_][A-Za-z0-9_]*=${VALUE}?\\s+)+`)
 
-/** The shell wrapper and its quotes taken off: `/bin/zsh -lc 'cargo test'` is `cargo test`. */
-export const unwrap = (s) => { const t = String(s ?? '').replace(/^\/bin\/\w+ -l?c /, '').trim(); return /^(["']).*\1$/s.test(t) ? t.slice(1, -1) : t }
-
-/** The command a person would name: the shell wrapper, env setup (unset, export, cd, VAR=…) and leading assignments dropped. */
-export function commandText(raw) {
-  const all = pieces(unwrap(raw))
-  if (all.length === 0) return ''
-  const kept = all.filter((p) => !SETUP.test(p.text)).map((p) => ({ ...p, text: p.text.replace(ASSIGN, '') }))
-  const use = kept.length ? kept : all.slice(-1)
-  return use.map((p, i) => (i < use.length - 1 ? `${p.text} ${p.sep}` : p.text)).join(' ').replace(/\s+/g, ' ').trim()
+/** One command's words as the shell reads them: quotes and escapes taken off, adjacent quoted parts joined. */
+function words(s) {
+  const out = []; let cur = '', has = false, i = 0
+  while (i < s.length) {
+    const c = s[i]
+    if (/\s/.test(c)) { if (has) { out.push(cur); cur = ''; has = false } i++; continue }
+    has = true
+    if (c === "'") { const j = s.indexOf("'", i + 1); if (j < 0) { cur += s.slice(i + 1); break } cur += s.slice(i + 1, j); i = j + 1; continue }
+    if (c === '"') { i++; while (i < s.length && s[i] !== '"') { if (s[i] === '\\' && '"\\$`'.includes(s[i + 1] ?? '')) { cur += s[i + 1]; i += 2 } else cur += s[i++] } i++; continue }
+    if (c === '\\' && i + 1 < s.length) { cur += s[i + 1]; i += 2; continue }
+    cur += c; i++
+  }
+  if (has) out.push(cur)
+  return out
 }
+const SHELL = /(^|\/)(ba|z|da|k)?sh$/
+const RUNS_AS = new Set(['nice', 'nohup', 'time', 'command', 'exec', 'caffeinate'])
+const quoted = (w) => (/[\s'"$`\\]/.test(w) ? `'${w.replace(/'/g, `'\\''`)}'` : w)
+
+/** One command with what only wraps it taken off: env and assignments, timeouts (timeout N, perl's alarm), nice, a shell's -c. */
+function peel(piece, depth) {
+  const w = words(piece)
+  let k = 0
+  for (;;) {
+    const x = w[k] ?? '', base = x.split('/').pop()
+    if (/^[A-Za-z_]\w*=/.test(x)) { k++; continue }
+    if (base === 'env') { k++; while (k < w.length && (/^-/.test(w[k]) || /^[A-Za-z_]\w*=/.test(w[k]))) k++; continue }
+    if (base === 'timeout' || base === 'gtimeout') { k++; while (k < w.length && /^-/.test(w[k])) k++; if (/^\d/.test(w[k] ?? '')) k++; continue }
+    if (base === 'perl' && w[k + 1] === '-e' && /alarm/.test(w[k + 2] ?? '')) { k += 3; if (/^\d+$/.test(w[k] ?? '')) k++; continue }
+    if (RUNS_AS.has(base)) { k++; while (k < w.length && /^-/.test(w[k])) k++; continue }
+    break
+  }
+  const rest = w.slice(k)
+  const flag = SHELL.test(rest[0] ?? '') ? rest.findIndex((x, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(x)) : -1
+  if (flag > 0 && rest[flag + 1] !== undefined && depth < 5) return clean(rest[flag + 1], depth + 1)
+  return k === 0 ? piece : rest.map(quoted).join(' ')
+}
+
+/** A script's commands, setup lines (unset, export, cd, …) left out; a here-document ends the line. */
+function clean(script, depth) {
+  const all = pieces(String(script ?? ''))
+  if (all.length === 0) return ''
+  let kept = all.filter((p) => !SETUP.test(p.text))
+  const doc = kept.findIndex((p) => /<<-?\s*['"]?\w+/.test(p.text))
+  if (doc >= 0) kept = [...kept.slice(0, doc), { ...kept[doc], text: `${kept[doc].text} …`, sep: '' }]
+  const use = (kept.length ? kept : all.slice(-1)).map((p) => ({ ...p, text: peel(p.text, depth) }))
+  return use.map((p, i) => (i < use.length - 1 && p.sep ? `${p.text} ${p.sep}` : p.text)).join(' ').replace(/\s+/g, ' ').trim()
+}
+
+/** The command a person would name: the shell that runs it, env setup, timeouts and wrappers dropped, at any depth. */
+export const commandText = (raw) => clean(raw, 0)
 
 const WINDOW = (mins) => (mins === 10080 ? 'weekly' : mins === 1440 ? 'daily' : mins % 1440 === 0 ? `${mins / 1440}-day` : mins % 60 === 0 ? `${mins / 60}-hour` : `${mins}-minute`)
 const when = (sec) => { const d = new Date(sec * 1000); return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${d.toTimeString().slice(0, 5)}` }

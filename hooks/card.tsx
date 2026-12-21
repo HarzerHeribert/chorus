@@ -135,16 +135,18 @@ export function band(el: Elements, runs: Run[], now: number, width: number, act?
         const name = fit(nameOf(r), 28)
         const s = shown(r, now)
         const mark = running ? TURN[Math.floor(now / FRAME_MS) % TURN.length] : r.state === 'done' ? '✓' : '✕'
-        const room = Math.max(10, width - name.length - 48)
+        // One line each, whatever the width: everything but the step keeps its size, and the step is cut to what is left.
+        const head = 9 + name.length + 3 + 6 + (running && s ? 7 : 0) + (act && running ? 12 : 0)
+        const room = Math.max(8, width - head - 4)
         return (
           <Box key={r.toolUseId} flexDirection="row" justifyContent="space-between">
             <Box flexDirection="row" gap={1} flexShrink={1}>
-              <Text color={TONE[r.worker]}>◆ {NAME[r.worker].toLowerCase()}</Text>
-              <Text bold>{name}</Text>
+              <Text color={TONE[r.worker]} wrap="truncate-end">◆ {NAME[r.worker].toLowerCase()}</Text>
+              <Text bold wrap="truncate-end">{name}</Text>
               <Text color={running ? 'claude' : r.state === 'done' ? 'success' : 'error'}>{mark}</Text>
-              <Text color="subtle">{clock((r.endedAt ?? now) - r.startedAt)}</Text>
-              {running && s ? <Text color={TONE[r.worker]}>{bar(s.pct, 6)}</Text> : null}
-              <Text color="subtle" wrap="truncate-end">{running ? [progressText(s), fit(doing(r), room)].filter(Boolean).join(' · ') : summary(r, now, room)}</Text>
+              <Text color="subtle" wrap="truncate-end">{clock((r.endedAt ?? now) - r.startedAt)}</Text>
+              {running && s ? <Text color={TONE[r.worker]} wrap="truncate-end">{bar(s.pct, 6)}</Text> : null}
+              <Text color="subtle" wrap="truncate-end">{fit(running ? [progressText(s), doing(r)].filter(Boolean).join(' · ') : summary(r, now, room), room)}</Text>
             </Box>
             {act && running ? <Box flexDirection="row" gap={1}><Button key={`pane-${r.toolUseId}`} plain dimColor label="pane" onPress={act.open} /><Button key={`stop-${r.toolUseId}`} plain dimColor label="stop" onPress={() => act.stop(r)} /></Box> : null}
           </Box>
@@ -190,13 +192,13 @@ export function pane(el: Elements, runs: Run[], now: number, width: number, rows
           <Box key={r.toolUseId} flexDirection="column">
             <Box flexDirection="row" justifyContent="space-between">
               <Box flexDirection="row" gap={1} flexShrink={1}>
-                <Text color={TONE[r.worker]}>◆ {NAME[r.worker].toLowerCase()}</Text>
-                <Text bold>{fit(nameOf(r), 40)}</Text>
-                <Text color="subtle">{r.label}</Text>
+                <Text color={TONE[r.worker]} wrap="truncate-end">◆ {NAME[r.worker].toLowerCase()}</Text>
+                <Text bold wrap="truncate-end">{fit(nameOf(r), 40)}</Text>
+                <Text color="subtle" wrap="truncate-end">{r.label}</Text>
                 <Text color={running ? 'claude' : r.state === 'done' ? 'success' : 'error'}>{running ? TURN[Math.floor(now / FRAME_MS) % TURN.length] : r.state === 'done' ? '✓' : '✕'}</Text>
                 <Text color="subtle">{clock((r.endedAt ?? now) - r.startedAt)}</Text>
                 {running && s ? <Text color={TONE[r.worker]}>{bar(s.pct)}</Text> : null}
-                <Text color="subtle">{running ? progressText(s) : summary(r, now, 60)}</Text>
+                <Text color="subtle" wrap="truncate-end">{running ? progressText(s) : summary(r, now, 60)}</Text>
               </Box>
               {running ? <Button key={`pstop-${r.toolUseId}`} plain dimColor label="stop" onPress={() => act.stop(r)} /> : null}
             </Box>
