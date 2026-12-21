@@ -43,6 +43,8 @@ export const ASK_SCHEMA = {
   type: 'object', required: ['task'],
   properties: {
     task: { type: 'string', description: 'The whole task, standing alone: goal, files, constraints, what done means.' },
+    description: { type: 'string', description: 'A short (3-5 word) name for the task, shown to the person while it runs.' },
+    expected_minutes: { type: 'number', description: 'Your guess of how long it takes, which its progress bar starts from.' },
     model: { type: 'string', description: 'A model id from the list; absent: the best scored.' },
     effort: { type: 'string', description: 'Reasoning effort; absent: the best scored one that is not max.' },
     read_only: { type: 'boolean', description: 'true: the worker may only look, not change anything.' },

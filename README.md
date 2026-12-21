@@ -59,7 +59,19 @@ A worker called in the foreground belongs to the turn that started it: if you in
 
 `Agent` calls made together are drawn by Claude Code as one "agents finished" group with no row per call. When chorus ran any of them, a row under the group holds their cards, live while they run.
 
-**Watching, steering, stopping, and where a worker works.** Every worker writes a live log, one line per step and its report at the end, to `~/.cache/chorus/logs/<run>.log` (kept a week). A background call's result names the run and its log; for a routed background `Agent` call the log is the output file Claude reads anyway. `steer` redirects a running worker, and `TaskStop` with its run id ends it, as it ends any subagent: the worker winds down and its report so far arrives as usual. `ask_*` takes `cwd`, the folder to work in (a worktree, say), which must exist. An `Agent` call that asks for `isolation: "worktree"` stays on Claude, so it gets the worktree Claude Code makes. While it runs, a line above the prompt shows each worker with its time and what it is doing now, so it stays in sight after its card has scrolled away.
+**Watching, steering, stopping, and where a worker works.** Every worker writes a live log, one line per step and its report at the end, to `~/.cache/chorus/logs/<run>.log` (kept a week). A background call's result names the run and its log; for a routed background `Agent` call the log is the output file Claude reads anyway. `steer` redirects a running worker, and `TaskStop` with its run id ends it, as it ends any subagent: the worker winds down and its report so far arrives as usual. `ask_*` takes `cwd`, the folder to work in (a worktree, say), which must exist. An `Agent` call that asks for `isolation: "worktree"` stays on Claude, so it gets the worktree Claude Code makes.
+
+**Seeing them.** A running worker shows where you look, not only at the call that started it:
+
+- its card under the call: model, time, a progress bar with a guessed share done and time left, and what it runs now (`cargo test -p core`, not the env setup before it); unfolded, its plan, steps, and each command Codex's reviewer let out of the sandbox
+- a row above the prompt per worker: task name, bar, the plan step in hand, and `pane` / `stop` buttons (ctrl+x tab gives them the keys)
+- the status line: each worker's name and guess; it stays when a survey takes the row above the prompt
+- a meter beside the prompt (`◆2 ▰▰▱▱▱ ~39%`), a hint under it, and a suffix on Claude's own spinner while its turn runs
+- `/chorus workers`, a pane of every worker of the session: plan, last steps, a box to steer each running one, and stop
+- when a background worker finishes after a minute or more: a toast and a notification; if Claude's turn is still running, a row in the transcript says it is done before its report arrives
+- on a phone, the card as a card under the call
+
+**The progress guess.** Each worker is asked, outside its task, to keep its plan current and to write `progress: NN%` at milestones. The bar takes the plan's share done (half a step for the one in hand) or the worker's own number, whichever is higher; before either, the time it has had against `expected_minutes` (Claude's guess) or the median of past runs on that model, at most 60%. It never goes back, and waits at 95% until the worker is done. The time left comes from its rate.
 
 ## Commands
 
@@ -91,7 +103,9 @@ Every one is optional, and `/chorus settings` shows them with what they do. The 
 
 Two tools, `ask_codex` and `ask_gemini`, run `bridge/cli.mjs`, which talks JSON-RPC to `codex app-server` or ACP to `agy acp` and streams the worker's steps back. A card under the tool row draws them, folded by default. The `Agent` hook answers a routed spawn with the same worker, so Claude reads it as a subagent that finished.
 
-Codex runs with the `workspace-write` sandbox and no approval prompts; Gemini's permission requests are decided by a small policy in `bridge/policy.mjs`. `read_only` limits a worker to looking.
+An edit worker can do what a person at the terminal does: commit in its worktree, reach local servers, start a browser. Codex runs in its `workspace-write` sandbox with the network on and the worktree's git folder writable; anything else it needs it asks for, and Codex's own reviewer decides (`approvalsReviewer: auto_review`, the same as `codex exec --approve-for-me`). Each approval shows on the card, each refusal in the report. Gemini's commands come to chorus as permission asks and run (not Antigravity's auto mode, whose own approvals run in a sandbox that refuses local connections and browsers); its edits may land in its folder, its git folder and the temp folders (`bridge/policy.mjs`). `read_only` limits a worker to looking.
+
+**The report Claude gets** is the worker's final answer and only what Claude acts on: problems, refusals, the commits it made, what it left uncommitted, the session id to resume, and for Codex the account's level, worded so it is not read as the run's cost: `Codex weekly limit: 7% used, resets Sun 27 Dec 02:53 · this run < 1%`. Steps, scores and token counts stay on the card and in the log.
 
 ## Limits
 
@@ -106,8 +120,9 @@ More workers (Cursor, Copilot, OpenCode and other ACP agents) are researched and
 
 ```
 claude --plugin-dir .          run it from this folder
-node --test tests/*.test.*     tests
+node --test tests/*.test.mjs tests/*.test.ts     unit tests
 claude plugin validate .
+tests/ui.test.tsx: the drawings, under `claude plugin test` on a copy without the node tests
 ```
 
 MIT. Model scores from [artificialanalysis.ai](https://artificialanalysis.ai/). Not affiliated with OpenAI, Google or Anthropic.

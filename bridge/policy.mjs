@@ -1,5 +1,5 @@
 // Pure: whether a worker's permission ask is granted. Edit workers may change files under their directory;
-// read workers may only look. Anything that reaches outside the directory is refused.
+// read workers may only look. An edit outside them is refused; the extra roots (its git folder, temp folders) count as inside.
 import path from 'node:path'
 
 const WRITES = new Set(['edit', 'delete', 'move'])
@@ -31,13 +31,13 @@ export function readOnlyCommand(command) {
 
 const commandOf = (t) => t?.args?.CommandLine ?? t?.args?.command ?? t?.rawInput?.CommandLine ?? t?.rawInput?.command ?? t?.command
 
-export function decide({ access, cwd, toolCall }) {
+export function decide({ access, cwd, roots = [], toolCall }) {
   const kind = toolCall?.kind ?? 'other'
   if (['read', 'search', 'think', 'fetch'].includes(kind)) return { allow: true }
   if (access === 'read') return kind === 'execute' && readOnlyCommand(commandOf(toolCall)) ? { allow: true } : { allow: false, why: `read-only worker: ${kind} refused${kind === 'execute' ? ' (only reading commands such as git diff, ls, grep run)' : ''}` }
   if (WRITES.has(kind)) {
     const places = [...(toolCall.locations ?? []).map((l) => l.path), ...['Path', 'TargetFile', 'AbsolutePath'].map((k) => toolCall.args?.[k])].filter(Boolean)
-    const out = places.find((p) => !inside(cwd, p))
+    const out = places.find((p) => ![cwd, ...roots].some((root) => inside(root, path.resolve(cwd, p))))
     return out ? { allow: false, why: `outside the workspace: ${out}` } : { allow: true }
   }
   return { allow: true } // execute and the rest: the worker's own sandbox and the working directory bound it

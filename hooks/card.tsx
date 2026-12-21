@@ -1,9 +1,10 @@
 // How a worker's call draws under its tool row: one quiet line while it works and when it is done; unfolded, its conversation.
-import type { BoxProps, ButtonProps, ElementConstructor, RenderElement, TextProps } from 'claude-code'
+import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, TextProps } from 'claude-code'
 import type { Ev, Run } from '../types'
 import { editsOf } from './live'
+import { bar, progressText, shown } from './progress'
 
-export type Elements = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Button: ElementConstructor<ButtonProps> }
+export type Elements = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Button: ElementConstructor<ButtonProps>; Input?: ElementConstructor<InputProps> }
 
 export const FRAME_MS = 400
 const TURN = ['◐', '◓', '◑', '◒'] as const
@@ -22,7 +23,24 @@ export function summary(r: Run, now: number, room: number): string {
     return last ? fit(`${last.kind === 'say' ? '·' : last.kind === 'edit' ? '✎' : '▸'} ${last.text}`, room) : 'starting'
   }
   const edits = editsOf(r)
-  return [r.state === 'done' ? 'done' : 'failed', r.tokens ? `${kTok(r.tokens)} tok` : '', edits ? `${edits} edit${edits === 1 ? '' : 's'}` : '', r.readOnly ? 'read-only' : ''].filter(Boolean).join(' · ')
+  return [r.state === 'done' ? 'done' : 'failed', r.commits ? `${r.commits} commit${r.commits === 1 ? '' : 's'}` : '', edits ? `${edits} edit${edits === 1 ? '' : 's'}` : '', r.tokens ? `${kTok(r.tokens)} tok` : '', r.readOnly ? 'read-only' : ''].filter(Boolean).join(' · ')
+}
+
+/** The step in hand: the plan's current step, else the last thing it ran. */
+const doing = (r: Run): string => {
+  const plan = [...r.events].reverse().find(e => e.kind === 'plan')
+  const items = plan?.items ?? []
+  const i = items.findIndex(x => x.status === 'doing')
+  if (i >= 0) return `step ${i + 1}/${items.length} ${items[i]?.step ?? ''}`
+  return summary(r, 0, 200)
+}
+
+/** The bar and its numbers, or nothing while nothing is known. */
+function meterOf(el: Elements, r: Run, now: number, tone: string): RenderElement | null {
+  const s = shown(r, now)
+  if (r.state !== 'running' || s === null) return null
+  const { Box, Text } = el
+  return <Box flexDirection="row" gap={1}><Text color={tone}>{bar(s.pct)}</Text><Text color="subtle">{progressText(s)}</Text></Box>
 }
 
 function rows(el: Elements, r: Run, now: number, inner: number): RenderElement[] {
@@ -55,12 +73,13 @@ function rows(el: Elements, r: Run, now: number, inner: number): RenderElement[]
         </Box>,
       )
     } else if (e.kind === 'steer') out.push(<Text key={key} color="warning">{`↪ ${fit(e.text, inner - 4)}`}</Text>)
+    else if (e.kind === 'review') out.push(<Text key={key} color="subtle">{`⇡ ${fit(e.text, inner - 4)}`}</Text>)
     else if (e.kind === 'denied') out.push(<Text key={key} color="error">{`✗ ${fit(e.text, inner - 4)}`}</Text>)
   })
   return out
 }
 
-export function card(el: Elements, r: Run, now: number, width: number, isOpen: boolean, toggle: () => void): RenderElement {
+export function card(el: Elements, r: Run, now: number, width: number, isOpen: boolean, toggle: () => void, asCard = false): RenderElement {
   const { Box, Text, Button } = el
   const tone = TONE[r.worker]
   const inner = Math.max(30, width - 6)
@@ -75,12 +94,14 @@ export function card(el: Elements, r: Run, now: number, width: number, isOpen: b
         <Text bold color={tone}>{title}</Text>
         <Text color={markTone}>{mark}</Text>
         <Text color="subtle">{clock((r.endedAt ?? now) - r.startedAt)}</Text>
-        {isOpen ? null : <Text color="subtle" wrap="truncate-end">{`· ${summary(r, now, Math.max(10, inner - title.length - 22))}`}</Text>}
+        {meterOf(el, r, now, tone)}
+        {isOpen ? null : <Text color="subtle" wrap="truncate-end">{`· ${summary(r, now, Math.max(10, inner - title.length - 40))}`}</Text>}
       </Box>
       <Button key={`fold-${r.toolUseId}`} plain dimColor label={isOpen ? 'fold ▴' : 'show ▾'} onPress={toggle} />
     </Box>
   )
-  if (!isOpen) return head
+  // A phone draws a bordered Box under the row as a card the person sees without a tap.
+  if (!isOpen) return asCard ? <Box borderStyle="round" borderColor={running ? tone : 'subtle'} paddingX={1}>{head}</Box> : head
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={running ? tone : 'subtle'} paddingX={1}>
       {head}
@@ -96,27 +117,95 @@ export function card(el: Elements, r: Run, now: number, width: number, isOpen: b
   )
 }
 
-/** The workers running now, one line each, for the band above the prompt: still in sight when their cards have scrolled away. */
-export function band(el: Elements, runs: Run[], now: number, width: number): RenderElement | undefined {
-  const { Box, Text } = el
-  const live = runs.filter(r => r.state === 'running')
+export type Actions = { open: () => void; stop: (r: Run) => void; steer: (r: Run, text: string) => void }
+
+/** What names a run to the person: the title Claude gave, else the model. */
+export const nameOf = (r: Run): string => r.title || r.label || NAME[r.worker]
+
+/** The workers running now, one line each, for the band above the prompt; the ones just done stay a short while, marked. */
+export function band(el: Elements, runs: Run[], now: number, width: number, act?: Actions): RenderElement | undefined {
+  const { Box, Text, Button } = el
+  const live = runs.filter(r => r.state === 'running' || (r.endedAt !== undefined && now - r.endedAt < RECENT_MS && r.background))
   if (live.length === 0) return undefined
-  const shown = live.slice(0, 4)
+  const rowsShown = live.slice(0, 4)
   return (
     <Box flexDirection="column">
-      {shown.map(r => {
-        const title = `${NAME[r.worker]}${r.label ? ` · ${r.label}` : ''}`
+      {rowsShown.map(r => {
+        const running = r.state === 'running'
+        const name = fit(nameOf(r), 28)
+        const s = shown(r, now)
+        const mark = running ? TURN[Math.floor(now / FRAME_MS) % TURN.length] : r.state === 'done' ? '✓' : '✕'
+        const room = Math.max(10, width - name.length - 48)
         return (
-          <Box key={r.toolUseId} flexDirection="row" gap={1}>
-            <Text color={TONE[r.worker]}>◆</Text>
-            <Text bold color={TONE[r.worker]}>{title}</Text>
-            <Text color="claude">{TURN[Math.floor(now / FRAME_MS) % TURN.length]}</Text>
-            <Text color="subtle">{clock(now - r.startedAt)}</Text>
-            <Text color="subtle" wrap="truncate-end">{`· ${summary(r, now, Math.max(10, width - title.length - 16))}`}</Text>
+          <Box key={r.toolUseId} flexDirection="row" justifyContent="space-between">
+            <Box flexDirection="row" gap={1} flexShrink={1}>
+              <Text color={TONE[r.worker]}>◆ {NAME[r.worker].toLowerCase()}</Text>
+              <Text bold>{name}</Text>
+              <Text color={running ? 'claude' : r.state === 'done' ? 'success' : 'error'}>{mark}</Text>
+              <Text color="subtle">{clock((r.endedAt ?? now) - r.startedAt)}</Text>
+              {running && s ? <Text color={TONE[r.worker]}>{bar(s.pct, 6)}</Text> : null}
+              <Text color="subtle" wrap="truncate-end">{running ? [progressText(s), fit(doing(r), room)].filter(Boolean).join(' · ') : summary(r, now, room)}</Text>
+            </Box>
+            {act && running ? <Box flexDirection="row" gap={1}><Button key={`pane-${r.toolUseId}`} plain dimColor label="pane" onPress={act.open} /><Button key={`stop-${r.toolUseId}`} plain dimColor label="stop" onPress={() => act.stop(r)} /></Box> : null}
           </Box>
         )
       })}
-      {live.length > shown.length ? <Text color="subtle">{`+ ${live.length - shown.length} more running`}</Text> : null}
+      {live.length > rowsShown.length ? <Text color="subtle">{`+ ${live.length - rowsShown.length} more · /chorus workers`}</Text> : null}
+    </Box>
+  )
+}
+
+const RECENT_MS = 30_000
+
+/** The cell beside the prompt: how many workers run and how far they are together. */
+export function meterText(runs: Run[], now: number): string {
+  const live = runs.filter(r => r.state === 'running')
+  if (live.length === 0) return ''
+  const ps = live.map(r => shown(r, now)?.pct).filter((p): p is number => p !== undefined)
+  const avg = ps.length ? Math.round(ps.reduce((a, b) => a + b, 0) / ps.length) : null
+  return `◆${live.length}${avg !== null ? ` ${bar(avg, 5)} ~${avg}%` : ''}`
+}
+
+/** One status-line part: each running worker's name and guess. */
+export function statusText(runs: Run[], now: number): string {
+  const live = runs.filter(r => r.state === 'running')
+  if (live.length === 0) return ''
+  return `chorus ${live.slice(0, 3).map(r => { const s = shown(r, now); return `${NAME[r.worker].toLowerCase()} ${fit(nameOf(r), 18)}${s ? ` ~${s.pct}%` : ''}` }).join(' · ')}${live.length > 3 ? ` · +${live.length - 3}` : ''}`
+}
+
+/** The Workers pane: every run of this session, running first; a running one shows its plan, its last steps, a box to steer it and a stop. */
+export function pane(el: Elements, runs: Run[], now: number, width: number, rowsRoom: number, act: Actions): RenderElement {
+  const { Box, Text, Button, Input } = el
+  const order = [...runs.filter(r => r.state === 'running'), ...runs.filter(r => r.state !== 'running').reverse().slice(0, 4)]
+  if (order.length === 0) return <Text color="subtle">No chorus workers in this session yet.</Text>
+  const inner = Math.max(30, width - 4)
+  return (
+    <Box flexDirection="column" gap={1}>
+      {order.map(r => {
+        const running = r.state === 'running'
+        const plan = [...r.events].reverse().find(e => e.kind === 'plan')?.items ?? []
+        const steps = r.events.filter(e => e.kind === 'command' || e.kind === 'edit' || e.kind === 'review' || e.kind === 'denied' || e.kind === 'steer').slice(running ? -3 : -1)
+        const s = shown(r, now)
+        return (
+          <Box key={r.toolUseId} flexDirection="column">
+            <Box flexDirection="row" justifyContent="space-between">
+              <Box flexDirection="row" gap={1} flexShrink={1}>
+                <Text color={TONE[r.worker]}>◆ {NAME[r.worker].toLowerCase()}</Text>
+                <Text bold>{fit(nameOf(r), 40)}</Text>
+                <Text color="subtle">{r.label}</Text>
+                <Text color={running ? 'claude' : r.state === 'done' ? 'success' : 'error'}>{running ? TURN[Math.floor(now / FRAME_MS) % TURN.length] : r.state === 'done' ? '✓' : '✕'}</Text>
+                <Text color="subtle">{clock((r.endedAt ?? now) - r.startedAt)}</Text>
+                {running && s ? <Text color={TONE[r.worker]}>{bar(s.pct)}</Text> : null}
+                <Text color="subtle">{running ? progressText(s) : summary(r, now, 60)}</Text>
+              </Box>
+              {running ? <Button key={`pstop-${r.toolUseId}`} plain dimColor label="stop" onPress={() => act.stop(r)} /> : null}
+            </Box>
+            {running && plan.length ? <Box paddingLeft={2}><Text wrap="wrap">{plan.map(p => `${p.status === 'done' ? '✓' : p.status === 'doing' ? '▸' : '·'} ${fit(p.step, 28)}`).join('   ')}</Text></Box> : null}
+            {steps.map((e, i) => <Box key={`${r.toolUseId}-s${i}`} paddingLeft={2}><Text color={e.kind === 'denied' ? 'error' : e.kind === 'steer' ? 'warning' : 'subtle'} wrap="truncate-end">{`${e.kind === 'review' ? '⇡' : e.kind === 'denied' ? '✗' : e.kind === 'steer' ? '↪' : e.kind === 'edit' ? '✎' : '▸'} ${fit(e.text, inner - 6)}`}</Text></Box>)}
+            {running && Input ? <Box paddingLeft={2}><Input key={`steer-${r.toolUseId}`} label="steer" placeholder="a note for this worker; enter sends" submitLabel="send" onSubmit={v => { if (v.trim()) act.steer(r, v.trim()) }} /></Box> : null}
+          </Box>
+        )
+      }).slice(0, Math.max(1, Math.floor(rowsRoom / 4)))}
     </Box>
   )
 }

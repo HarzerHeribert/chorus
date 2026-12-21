@@ -1,12 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { Run } from '../types'
-import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable, withoutSteps } from './agents'
+import { ASK_SCHEMA, NUDGE, WORKERS, modelList, table, toolDescription, usable } from './agents'
 import { filterCatalog, isOff, listing, parsePatterns, pickEffort, toggle } from './models.ts'
 import { applySetting, describeSettings } from './settings.ts'
 import type { Stored } from './settings.ts'
-import { band, card, FRAME_MS, NAME } from './card'
-import type { Elements } from './card'
+import { band, card, FRAME_MS, meterText, NAME, nameOf, pane, statusText } from './card'
+import type { Actions, Elements } from './card'
+import { median } from './progress'
 import { applyLine, editsOf, newRun } from './live'
 import { completedRecord, launchedRecord } from './record'
 import { Holds, sentMidTurn } from './detach'
@@ -18,6 +19,10 @@ import type { Config, Decision, State } from './route'
 const RUNS = atom({ plugin: 'chorus', key: 'runs' } as const, [] as Run[])
 const OPEN = atom({ plugin: 'chorus', key: 'open' } as const, [] as string[])
 let frames: Timer | undefined
+const PANE = 'chorus-workers'
+/** Past run times by model label, kept across sessions: what a new run's bar starts from when Claude gives no guess. */
+let history: Record<string, number[]> = {}
+let busy = false // a turn of the main conversation is running
 
 /** The engine's tool-name type lists only tools it knows; ours are registered at run time. */
 const named = (n: string) => n as unknown as 'Agent'
@@ -82,7 +87,9 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   const readOnly = input.read_only === true
   const base = await $.session.cwd()
   const cwd = folderOf(base, input.cwd)
-  await update($, RUNS, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now())])
+  const title = typeof input.description === 'string' && input.description.trim() ? input.description.trim().slice(0, 60) : task.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
+  const guess = typeof input.expected_minutes === 'number' && input.expected_minutes > 0 ? input.expected_minutes * 60_000 : undefined
+  await update($, RUNS, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now(), { title, expectedMs: guess, background: input.background === true })])
   await animate($)
   const req = JSON.stringify({ task, model: input.model, effort: input.effort, edit: !readOnly, resume: input.resume, cwd, run: input.run, log: input.log })
   const env: Record<string, string> = { CHORUS_GEMINI_COOLDOWN_MIN: String(configFrom(opts).geminiCooldownMin), ...(opts.aaKey ? { AA_KEY: opts.aaKey } : {}) }
@@ -90,7 +97,12 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   const fold = async (line: string) => {
     const m = line.includes('"done"') ? (JSON.parse(line) as { done?: { text?: string; ok?: boolean; tokens?: number | null } }).done : undefined
     if (m?.text) { report = m.text; ok = m.ok !== false; tokens = m.tokens ?? null }
-    await update($, RUNS, list => list.map(r => (r.toolUseId === toolUseId ? applyLine(r, line, Date.now()) : r)))
+    await update($, RUNS, list => list.map(r => {
+      if (r.toolUseId !== toolUseId) return r
+      const next = applyLine(r, line, Date.now())
+      // The model is known once the bridge has picked it: a run with no guess of Claude's starts from that model's past times.
+      return next.expectedMs === undefined && next.label && history[next.label]?.length ? { ...next, expectedMs: median(history[next.label] ?? []) } : next
+    }))
   }
   try {
     for await (const chunk of $.process.spawn({ argv: ['node', `${$.plugin.root}/bridge/cli.mjs`, '--worker', worker], cwd: base, env, input: req })) {
@@ -106,8 +118,32 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   }
   await animate($)
   const mine = (await read($, RUNS)).find(r => r.toolUseId === toolUseId)
+  if (mine) await finished($, mine)
   return { ok, text: report, tokens, ms: Date.now() - t0, tools: mine ? mine.events.filter(x => x.kind === 'command' || x.kind === 'edit').length : 0 }
 }
+
+/** A run is over: its time joins the model's history, and the person hears of it if it ran on its own for a while. */
+async function finished($: EngineInterface, r: Run): Promise<void> {
+  const ms = (r.endedAt ?? Date.now()) - r.startedAt
+  if (r.state === 'done' && r.label && ms > 20_000) {
+    history = { ...history, [r.label]: [...(history[r.label] ?? []), ms].slice(-12) }
+    await $.store.set('durations', history).catch(() => undefined)
+  }
+  if (!r.background || ms < 60_000) return
+  const what = `${NAME[r.worker]} ${r.state === 'done' ? 'finished' : 'stopped'} "${nameOf(r)}" · ${Math.round(ms / 60_000)} min${r.commits ? ` · ${r.commits} commit${r.commits === 1 ? '' : 's'}` : ''}`
+  $.ui.toast(`chorus: ${what}`)
+  await $.ui.notify(what, { title: 'chorus' }).catch(() => undefined)
+  // Mid-turn its report waits for the turn to end: a row in the transcript says now that it is done.
+  if (busy) await $.ui.place({ id: `done-${r.toolUseId}` }).catch(() => undefined)
+}
+
+/** What the band and the pane do with a press: open the pane, stop a run, steer it. */
+const actions = ($: EngineInterface): Actions => ({
+  open: () => void $.ui.open({ id: PANE, title: 'chorus workers', focus: true, closeOnEscape: true }).catch(() => undefined),
+  stop: r => void stopRun($, runIdOf(r.toolUseId)).then(t => $.ui.toast(`chorus: ${t}`)).catch(() => undefined),
+  steer: (r, text) => void steer($, runIdOf(r.toolUseId), text).then(t => $.ui.toast(`chorus: ${t}`)).catch(() => undefined),
+})
+const running = async ($: EngineInterface) => (await read($, RUNS)).filter(r => r.state === 'running').length
 
 /** Who got the last task, how full Codex's window is, whether Gemini is cooling down. Empty when unreadable. */
 async function readState($: EngineInterface): Promise<State> {
@@ -137,7 +173,7 @@ async function steer($: EngineInterface, run: string, message: string): Promise<
 
 function statusLine(state: State, cfg: Config): string {
   const c = state.codex
-  const codex = c?.usedPercent === undefined ? 'unknown' : `${c.usedPercent}% used${cfg.codexCutoff < 100 ? ` (cutoff ${cfg.codexCutoff}%)` : ''}`
+  const codex = c?.usedPercent === undefined ? 'unknown' : `limit ${c.usedPercent}% used${cfg.codexCutoff < 100 ? ` (cutoff ${cfg.codexCutoff}%)` : ''}`
   const g = state.gemini?.blockedUntil && state.gemini.blockedUntil > Date.now() ? `cooling down for ${Math.ceil((state.gemini.blockedUntil - Date.now()) / 60000)} min` : 'ready'
   return `routing ${cfg.routing} · effort ${cfg.effortPolicy} · Codex ${codex} · Gemini ${g}${state.last ? ` · last task: ${state.last}` : ''}`
 }
@@ -151,20 +187,21 @@ export const register: Register = (on, options) => {
   let catalog: Catalog | undefined // without what is switched off: what Claude is told and the router uses
   let stored: string[] = [] // switched off through /chorus, kept across sessions
   const patterns = () => [...parsePatterns(opts.disabled), ...stored]
-  let busy = false // a turn of the main conversation is running
   const queued: string[] = [] // background reports waiting for it to end
   const holds = new Holds() // foreground worker calls that a message from the person ends early
   const failed = (err: unknown): Asked => ({ ok: false, text: `The worker did not finish: ${String((err as Error)?.message ?? err)}`, tokens: null, ms: 0, tools: 0 })
 
   on('session.start', async ($, e, next) => {
     if (opts.enabled === false) return next(e)
-    await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. models, on, off: pick which models are used. settings, set: the few options. key: your Artificial Analysis key. refresh, open, fold.' })
+    await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. models, on, off: pick which models are used. settings, set: the few options. key: your Artificial Analysis key. refresh, open, fold, workers (a pane of every worker: plan, last steps, steer, stop).' })
     await $.tool.register({
       name: 'steer',
       description: 'Sends a note to a chorus worker (Codex or Gemini) that is running now, so it changes course without starting over. Use it when a worker you started is heading the wrong way. It can be sent at any moment while the worker runs. With several running, name the one you mean in run: codex or gemini (the newest of that worker) or a run id; with nothing named it goes to the newest worker. To end a worker instead of redirecting it, call TaskStop with its run id.',
       inputSchema: { type: 'object', required: ['message'], properties: { message: { type: 'string', description: 'What the worker should do differently, as you would tell a colleague.' }, run: { type: 'string', description: 'Which worker: codex or gemini (its newest run), or a run id from an earlier steer reply; absent: the newest running worker of either.' } } },
       isDeferred: false,
     }).catch(() => undefined)
+    const past = await $.store.get('durations').catch(() => undefined)
+    history = past && typeof past === 'object' ? (past as Record<string, number[]>) : {}
     stored = parsePatterns(await $.store.get('disabled').catch(() => ''))
     const saved = await $.store.get('settings').catch(() => undefined)
     settings = saved && typeof saved === 'object' ? (saved as Stored) : {}
@@ -179,6 +216,10 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'chorus' }, async ($, e) => {
     const arg = String((e as { args?: string }).args ?? '').trim()
+    if (arg === 'workers') {
+      const r = await $.ui.open({ id: PANE, title: 'chorus workers', focus: true, closeOnEscape: true })
+      return { text: r.isPlaced ? 'Workers pane open: ctrl+x tab moves the keys to it, esc closes it.' : 'The workers pane is waiting for room on screen (a wider window shows it).' }
+    }
     if (arg === 'open' || arg === 'fold') {
       await update($, OPEN, () => (arg === 'open' ? ['*'] : []))
       return { text: arg === 'open' ? 'Worker conversations unfolded.' : 'Worker conversations folded.' }
@@ -255,8 +296,8 @@ export const register: Register = (on, options) => {
     if (!d.route) return next(e)
     const rid = runIdOf(i.tool_use_id), id = `chorus-${rid}`
     const log = await logOf($, rid) // the outputFile of a background call: Claude reads it as the worker goes
-    const input = { task: i.prompt, model: d.model || undefined, effort: d.effort || undefined, read_only: d.header.includes('read-only'), run: rid, log }
-    const note = `[chorus] This subagent ran on ${d.label}${d.score !== null ? ` (AA score ${d.score})` : ''}: a full agent with the same tools, which chorus handed the task to because ${d.why}. Its report follows; read it as you would any subagent's. For more work like it, ask_codex and ask_gemini start such workers directly.`
+    const input = { task: i.prompt, description: i.description, model: d.model || undefined, effort: d.effort || undefined, read_only: d.header.includes('read-only'), run: rid, log, background: i.run_in_background === true }
+    const note = `[chorus] ${d.label} ran this subagent task (${d.why}). Read its report as any subagent's.`
     const description = i.description ?? 'chorus worker'
     const finish = async (r: Asked) => {
       if (!r.ok && r.tokens === null && r.ms < 4000) { await update($, RUNS, list => list.filter(x => x.toolUseId !== i.tool_use_id)); return undefined } // never started: the real subagent runs instead
@@ -267,7 +308,7 @@ export const register: Register = (on, options) => {
       void run.catch(failed).then(async r => {
         const finished = await finish(r), text = finished ?? r.text
         if (finished === undefined) await $.process.run(['sh', '-c', 'cat >> "$1"', 'sh', log], { stdin: text }).catch(() => undefined) // never started: the log holds no report
-        const msg = `[chorus] The background worker "${description}" finished (it ran on ${d.label}; the steps are in its card).\n\n${withoutSteps(text)}`
+        const msg = `[chorus] Background worker "${description}" finished.\n\n${text}`
         if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
       })
       return { result: launchedRecord(id, description, i.prompt ?? '', log) as never }
@@ -276,10 +317,10 @@ export const register: Register = (on, options) => {
     if (i.run_in_background === true) return launch(run)
     // In the foreground until the person sends a message: then it goes on in the background, so the message gets through.
     const r = await holds.wait(i.tool_use_id, run, failed)
-    if (r === 'detached') return launch(run)
+    if (r === 'detached') { await update($, RUNS, list => list.map(x => (x.toolUseId === i.tool_use_id ? { ...x, background: true } : x))); return launch(run) }
     const text = await finish(r)
     if (text === undefined) return next(e)
-    return { result: completedRecord(id, i.prompt ?? '', `${text}\n\nFull log: ${log}`, r.ms, r.tokens, r.tools) as never }
+    return { result: completedRecord(id, i.prompt ?? '', `${text}\nLog: ${log}`, r.ms, r.tokens, r.tools) as never }
   }).catch(($, e, next) => next(e))
 
   // A background worker's report waits for the turn in progress to end, then arrives as a message.
@@ -294,8 +335,54 @@ export const register: Register = (on, options) => {
   // Running workers stay in sight above the prompt after their cards have scrolled away.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const row = band($.ui.resolve(e) as unknown as Elements, await read($, RUNS), await $.clock.now(), e.viewport?.columns ?? 100)
+    const row = band($.ui.resolve(e) as unknown as Elements, await read($, RUNS), await $.clock.now(), e.viewport?.columns ?? 100, actions($))
     return row ?? next(e)
+  }).catch(($, e, next) => next(e))
+
+  // The band gives way to a survey; the status line does not: each running worker's name and guess, after the person's own line.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    const part = statusText(await read($, RUNS), await $.clock.now())
+    if (!part) return next(e)
+    return next({ ...e, props: { ...e.props, text: e.props.text ? `${e.props.text} · ${part}` : part } })
+  }).catch(($, e, next) => next(e))
+
+  // Beside the prompt: how many run and how far they are together, a steady width.
+  on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
+    const t = meterText(await read($, RUNS), await $.clock.now())
+    if (!t) return next(e)
+    const { Text } = $.ui.resolve(e) as unknown as Elements
+    return <Text color="subtle">{t.padEnd(16)}</Text>
+  }).catch(($, e, next) => next(e))
+
+  // Under the prompt: where to see them all.
+  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+    const n = await running($)
+    if (n === 0 || e.props.isDraft) return next(e)
+    return next({ ...e, props: { ...e.props, tail: `${e.props.tail ? `${e.props.tail} · ` : ''}◆ ${n} worker${n === 1 ? '' : 's'} · /chorus workers` } })
+  }).catch(($, e, next) => next(e))
+
+  // While Claude's own turn runs, its spinner says the workers run too.
+  on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
+    const n = await running($)
+    if (n === 0) return next(e)
+    return next({ ...e, props: { ...e.props, suffix: `${e.props.suffix ? `${e.props.suffix} ` : ''}· ${n} chorus worker${n === 1 ? '' : 's'}` } })
+  }).catch(($, e, next) => next(e))
+
+  // The Workers pane (/chorus workers): every run of the session, a box to steer each running one, and a stop.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const el = $.ui.resolve(e) as unknown as Elements
+    return pane(el, await read($, RUNS), await $.clock.now(), e.viewport?.columns ?? 100, e.viewport?.rows ?? 24, actions($))
+  })
+
+  // The row placed when a worker finishes mid-turn.
+  on('ui.render', { component: 'Placed' }, async ($, e, next) => {
+    const p = e.props as unknown as { plugin?: string; id?: string }
+    if (p.plugin !== 'chorus' || !String(p.id ?? '').startsWith('done-')) return next(e)
+    const r = (await read($, RUNS)).find(x => x.toolUseId === String(p.id).slice(5))
+    if (r === undefined) return next(e)
+    const { Box, Text } = $.ui.resolve(e) as unknown as Elements
+    const ms = (r.endedAt ?? 0) - r.startedAt
+    return <Box flexDirection="row" gap={1}><Text color={r.worker === 'codex' ? '#3cc9a5' : '#9a90ff'}>◆ {NAME[r.worker].toLowerCase()}</Text><Text bold>{nameOf(r)}</Text><Text color={r.state === 'done' ? 'success' : 'error'}>{r.state === 'done' ? '✓ finished' : '✕ stopped'}</Text><Text color="subtle">{`· ${Math.max(1, Math.round(ms / 60_000))} min${r.commits ? ` · ${r.commits} commit${r.commits === 1 ? '' : 's'}` : ''} · its report follows this turn`}</Text></Box>
   }).catch(($, e, next) => next(e))
 
   // TaskStop, which Claude uses to end any subagent, ends a chorus worker too: by its run id, with or without "chorus-".
@@ -328,29 +415,30 @@ export const register: Register = (on, options) => {
       const given = { ...input, ...p.patch, cwd, run: rid, log }
       const label = WORKERS[w].label
       const where = `as run ${rid}${typeof input.cwd === 'string' && input.cwd.trim() ? `, in ${cwd}` : ''}`
-      const handles = `To see what it is doing, read its live log ${log}. steer redirects it; TaskStop with task_id ${rid} stops it.`
+      const handles = `Live log: ${log} · steer redirects it · TaskStop ${rid} stops it.`
       // Detached from this call: an interrupted turn, or a message sent now, does not stop the worker.
       const detach = (run: Promise<Asked>) => void run.catch(failed).then(async r => {
-        const msg = `[chorus] The background ${label} worker finished (the steps are in its card).\n\n${withoutSteps(r.text)}`
+        const msg = `[chorus] Background worker "${typeof input.description === 'string' && input.description.trim() ? input.description.trim() : label}" finished.\n\n${r.text}`
         if (busy) queued.push(msg); else await $.prompt.submit({ text: msg }).catch(() => undefined)
       })
       const run = ask($, w, e.tool_use_id as string, given, opts)
       if (input.background === true) {
         detach(run)
-        return { result: `${label} is running this in the background ${where}. Do not wait for it: carry on, or end your turn. Its report arrives as a message when it finishes. ${handles}` }
+        return { result: `${label} is running this in the background ${where}. Carry on or end your turn; its report arrives as a message. ${handles}` }
       }
       // In the foreground until the person sends a message: then it goes on in the background, so the message gets through.
       const r = await holds.wait(e.tool_use_id as string, run, failed)
-      if (r !== 'detached') return { result: `${r.text}\n\nFull log: ${log}` }
+      if (r !== 'detached') return { result: `${r.text}\nLog: ${log}` }
       detach(run)
-      return { result: `The user sent a message while ${label} was working, so chorus moved ${label} to the background to let it through; ${label} is still running this task ${where}. Answer the message. Do not start ${label} on this task again: its report arrives as a message when it finishes. ${handles} If the message changes the task, steer it.` }
+      await update($, RUNS, list => list.map(x => (x.toolUseId === e.tool_use_id ? { ...x, background: true } : x)))
+      return { result: `The person sent a message, so ${label} moved to the background and still runs this task ${where}. Answer the message; do not start the task again: the report arrives as a message. ${handles} If the message changes the task, steer it.` }
     }).catch(($, e, next) => next(e))
     on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {
       const run = (await read($, RUNS)).find(r => r.toolUseId === e.requestId)
       if (run === undefined) return next(e)
       const opened = await read($, OPEN)
       const open = opened.includes('*') || opened.includes(run.toolUseId) || e.props.isExpanded === true
-      return card($.ui.resolve(e) as unknown as Elements, run, await $.clock.now(), e.viewport?.columns ?? 100, open, toggleOf($, run.toolUseId))
+      return card($.ui.resolve(e) as unknown as Elements, run, await $.clock.now(), e.viewport?.columns ?? 100, open, toggleOf($, run.toolUseId), e.surface === 'mobile')
     }).catch(($, e, next) => next(e))
   }
 

@@ -9,6 +9,8 @@ export type Ev = {
   /** The tail of a command's output. */
   output?: string
   items?: { status: 'done' | 'doing' | 'todo'; step: string }[]
+  /** A "progress: NN%" the worker wrote. */
+  pct?: number
 }
 
 /** One ask_codex / ask_gemini call as its card draws: live while the worker runs, then its outcome. */
@@ -26,6 +28,16 @@ export type Run = {
   tokens: number | null
   session: string | null
   readOnly: boolean
+  /** A few words naming the task, for the band, the pane and the status line. */
+  title?: string
+  /** The highest progress the worker's plan or its own note has shown, held at 95 until it finishes. */
+  pct?: number
+  pctFrom?: 'plan' | 'note'
+  /** How long a run like this is expected to take: Claude's expected_minutes, else the median of past runs on the model. */
+  expectedMs?: number
+  /** Commits it made, known when it finishes. */
+  commits?: number
+  background?: boolean
 }
 
 declare module 'claude-code' {

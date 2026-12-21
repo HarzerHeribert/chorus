@@ -52,9 +52,10 @@ test('policy: edits stay inside the workspace, read workers only look', () => {
   assert.ok(!decide({ access: 'read', cwd, toolCall: { kind: 'execute' } }).allow)
   assert.ok(decide({ access: 'read', cwd, toolCall: { kind: 'read' } }).allow)
 })
-test('report names who ran, what it cost and how to continue', () => {
-  const r = report({ worker: 'codex', variant: pick(codex), result: { text: 'done', usage: { total: 27531 }, session: 's1' }, steps: [{ kind: 'command', text: 'ls' }], ms: 72000, changes: ' M a.txt' })
-  for (const s of ['codex · GPT-6.2-Astra (xhigh) · AA 62', '1:12', '28k tok', '▸ ls', 'resume']) assert.ok(r.includes(s), s)
+test('report names who ran and for how long, then only facts to act on', () => {
+  const r = report({ worker: 'codex', variant: pick(codex), result: { text: 'done', usage: { total: 27531 }, session: 's1' }, ms: 72000, changes: ['M a.txt'], commits: ['a1b2c3 Add a'] })
+  for (const s of ['Codex · gpt-6.2-astra xhigh · 1 min', 'Commits: 1 new · a1b2c3 Add a', 'Uncommitted: 1 file · M a.txt', 'Resume: s1']) assert.ok(r.includes(s), s)
+  for (const s of ['AA', 'tok', 'Steps', 'pass it as resume']) assert.ok(!r.includes(s), s)
 })
 
 import { readOnlyCommand } from '../bridge/policy.mjs'
