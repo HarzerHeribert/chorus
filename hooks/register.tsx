@@ -8,7 +8,7 @@ import type { Stored } from './settings.ts'
 import { band, card, FRAME_MS, meterText, NAME, nameOf, pane, statusText } from './card'
 import type { Actions, Elements } from './card'
 import { median } from './progress'
-import { applyLine, editsOf, newRun } from './live'
+import { applyLine, editsOf, fit, newRun } from './live'
 import { completedRecord, launchedRecord } from './record'
 import { Holds, sentMidTurn } from './detach'
 import { folderOf, runIdOf } from './where'
@@ -17,6 +17,11 @@ import { configFrom, decide } from './route'
 import type { Config, Decision, State } from './route'
 
 const RUNS = atom({ plugin: 'chorus', key: 'runs' } as const, [] as Run[])
+/**
+ * Every change to the runs goes through here: the list is kept within what the engine stores, and a change that cannot be stored
+ * costs the card a line, never the worker its life.
+ */
+const change = ($: EngineInterface, f: (list: Run[]) => Run[]): Promise<unknown> => update($, RUNS, list => fit(f(list))).catch(() => undefined)
 const OPEN = atom({ plugin: 'chorus', key: 'open' } as const, [] as string[])
 let frames: Timer | undefined
 const PANE = 'chorus-workers'
@@ -89,7 +94,7 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   const cwd = folderOf(base, input.cwd)
   const title = typeof input.description === 'string' && input.description.trim() ? input.description.trim().slice(0, 60) : `run ${runIdOf(toolUseId)}` // a task's first words name it badly
   const guess = typeof input.expected_minutes === 'number' && input.expected_minutes > 0 ? input.expected_minutes * 60_000 : undefined
-  await update($, RUNS, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now(), { title, expectedMs: guess, background: input.background === true })])
+  await change($, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now(), { title, expectedMs: guess, background: input.background === true })])
   await animate($)
   const req = JSON.stringify({ task, model: input.model, effort: input.effort, edit: !readOnly, resume: input.resume, cwd, run: input.run, log: input.log })
   const env: Record<string, string> = { CHORUS_GEMINI_COOLDOWN_MIN: String(configFrom(opts).geminiCooldownMin), ...(opts.aaKey ? { AA_KEY: opts.aaKey } : {}) }
@@ -97,7 +102,7 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   const fold = async (line: string) => {
     const m = line.includes('"done"') ? (JSON.parse(line) as { done?: { text?: string; ok?: boolean; tokens?: number | null } }).done : undefined
     if (m?.text) { report = m.text; ok = m.ok !== false; tokens = m.tokens ?? null }
-    await update($, RUNS, list => list.map(r => {
+    await change($, list => list.map(r => {
       if (r.toolUseId !== toolUseId) return r
       const next = applyLine(r, line, Date.now())
       // The model is known once the bridge has picked it: a run with no guess of Claude's starts from that model's past times.
@@ -113,7 +118,7 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
     if (buf.trim()) await fold(buf)
   } catch (err) { errText += String((err as Error)?.message ?? err) }
   if (!report) {
-    await update($, RUNS, list => list.map(r => (r.toolUseId === toolUseId && r.state === 'running' ? { ...r, state: 'failed' as const, endedAt: Date.now() } : r)))
+    await change($, list => list.map(r => (r.toolUseId === toolUseId && r.state === 'running' ? { ...r, state: 'failed' as const, endedAt: Date.now() } : r)))
     report = `The ${worker} worker did not finish${errText ? `: ${errText.trim().slice(-300)}` : ''}. Do the task yourself or try again.`
   }
   await animate($)
@@ -300,7 +305,7 @@ export const register: Register = (on, options) => {
     const note = `[chorus] ${d.label} ran this subagent task (${d.why}). Read its report as any subagent's.`
     const description = i.description ?? 'chorus worker'
     const finish = async (r: Asked) => {
-      if (!r.ok && r.tokens === null && r.ms < 4000) { await update($, RUNS, list => list.filter(x => x.toolUseId !== i.tool_use_id)); return undefined } // never started: the real subagent runs instead
+      if (!r.ok && r.tokens === null && r.ms < 4000) { await change($, list => list.filter(x => x.toolUseId !== i.tool_use_id)); return undefined } // never started: the real subagent runs instead
       return `${note}\n\n${r.text}`
     }
     // In the background: the call answers at once as a launched agent, and the report arrives as a message.
@@ -317,7 +322,7 @@ export const register: Register = (on, options) => {
     if (i.run_in_background === true) return launch(run)
     // In the foreground until the person sends a message: then it goes on in the background, so the message gets through.
     const r = await holds.wait(i.tool_use_id, run, failed)
-    if (r === 'detached') { await update($, RUNS, list => list.map(x => (x.toolUseId === i.tool_use_id ? { ...x, background: true } : x))); return launch(run) }
+    if (r === 'detached') { await change($, list => list.map(x => (x.toolUseId === i.tool_use_id ? { ...x, background: true } : x))); return launch(run) }
     const text = await finish(r)
     if (text === undefined) return next(e)
     return { result: completedRecord(id, i.prompt ?? '', `${text}\nLog: ${log}`, r.ms, r.tokens, r.tools) as never }
@@ -430,7 +435,7 @@ export const register: Register = (on, options) => {
       const r = await holds.wait(e.tool_use_id as string, run, failed)
       if (r !== 'detached') return { result: `${r.text}\nLog: ${log}` }
       detach(run)
-      await update($, RUNS, list => list.map(x => (x.toolUseId === e.tool_use_id ? { ...x, background: true } : x)))
+      await change($, list => list.map(x => (x.toolUseId === e.tool_use_id ? { ...x, background: true } : x)))
       return { result: `The person sent a message, so ${label} moved to the background and still runs this task ${where}. Answer the message; do not start the task again: the report arrives as a message. ${handles} If the message changes the task, steer it.` }
     }).catch(($, e, next) => next(e))
     on('ui.render', { component: 'ToolUse', props: { tool } }, async ($, e, next) => {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyLine, editsOf, newRun } from '../hooks/live.ts'
+import { applyLine, editsOf, fit, MAX_WEIGHT, newRun, weightOf } from '../hooks/live.ts'
 
 const feed = (lines: object[]) => lines.reduce((r, l, i) => applyLine(r, JSON.stringify(l), 1000 + i), newRun('t1', 'codex', false, 1000))
 
@@ -29,4 +29,24 @@ test('a failed run and a garbled line', () => {
 test('an unmatched finish stands alone and the event list is capped', () => {
   const r = feed(Array.from({ length: 450 }, (_, i) => ({ e: { kind: 'command-done', text: `c${i}`, exit: 0 } })))
   assert.equal(r.events.length, 400)
+})
+test('a long session of heavy workers stays far below what the engine stores, and no running worker is lost', () => {
+  const heavy = '"\\n\\t'.repeat(150) // 600 characters that double in JSON, as the tail of a command's output may
+  let list = [] as ReturnType<typeof newRun>[]
+  for (let n = 0; n < 40; n++) {
+    list = fit([...list, newRun(`t${n}`, 'codex', false, n)])
+    for (let i = 0; i < 400; i++) list = fit(list.map(r => (r.toolUseId === `t${n}` ? applyLine(r, JSON.stringify({ e: { kind: 'command-done', text: `c${i}`, exit: 0, output: heavy } }), i) : r)))
+    if (n < 30) list = fit(list.map(r => (r.toolUseId === `t${n}` ? applyLine(r, JSON.stringify({ done: { ok: true, answer: `answer ${n}` } }), n) : r)))
+    assert.ok(JSON.stringify(list).length < 4_194_304, `run ${n}: ${JSON.stringify(list).length}`)
+  }
+  assert.equal(list.filter(r => r.state === 'running').length, 10)
+  assert.ok(list.filter(r => r.state === 'running').every(r => r.events.length > 0 && r.events.at(-1)?.text === 'c399'))
+})
+test('a light list is left alone, and old finished runs give way before running ones', () => {
+  const step = { e: { kind: 'say', text: 'x'.repeat(1000) } }, done = { done: { ok: true, answer: 'kept' } }
+  const old = applyLine(feed(Array.from({ length: 50 }, () => step)), JSON.stringify(done), 1), now = { ...feed(Array.from({ length: 50 }, () => step)), toolUseId: 't2' }
+  const list = [old, now]
+  assert.equal(fit(list), list); assert.ok(weightOf(old) + weightOf(now) < MAX_WEIGHT)
+  const out = fit(list, 60_000)
+  assert.equal(out.length, 2); assert.equal(out[0]?.events.length, 0); assert.equal(out[0]?.answer, 'kept'); assert.equal(out[1]?.events.length, 50)
 })
