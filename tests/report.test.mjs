@@ -41,6 +41,15 @@ test('a worker note "progress: NN%" is read, and kept out of the report', () => 
   assert.ok(!/progress/i.test(r), r)
 })
 
+// Up to 0.7.1 this took seconds for 26 letters and years for a path, so the bridge hung: no report, no steering, one core busy.
+test('a long value before an open quote is read at once', () => {
+  const t = performance.now()
+  commandText('OUT=' + 'a'.repeat(27) + ' "')
+  commandText('OUT=/Users/someone/' + 'folder/'.repeat(performance.now() - t < 1000 ? 4000 : 0) + 'file.log "')
+  assert.ok(performance.now() - t < 1000, 'took ' + Math.round(performance.now() - t) + ' ms')
+  assert.equal(commandText('OUT=/tmp/a.log npm test'), 'npm test')
+})
+
 test('an edit worker may edit in its folder, its git folder and temp, nowhere else', () => {
   const cwd = '/work/wt', roots = ['/work/main/.git', '/tmp']
   const edit = (p) => decide({ access: 'edit', cwd, roots, toolCall: { kind: 'edit', locations: [{ path: p }] } }).allow

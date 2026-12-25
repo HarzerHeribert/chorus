@@ -36,7 +36,8 @@ function pieces(s) {
   return out.filter((p) => p.text)
 }
 
-const VALUE = `("[^"]*"|'[^']*'|[^\\s"']+)+`
+// One character at a time: with a + inside the group, a long value before an open quote takes time that doubles with every letter.
+const VALUE = `("[^"]*"|'[^']*'|[^\\s"'])+`
 const SETUP = new RegExp(`^(unset|export|cd|pushd|popd|source|\\.|set|ulimit|umask|trap|true|:)(\\s|$)|^eval "\\$\\(|^[A-Za-z_][A-Za-z0-9_]*=${VALUE}?$`)
 const ASSIGN = new RegExp(`^([A-Za-z_][A-Za-z0-9_]*=${VALUE}?\\s+)+`)
 
