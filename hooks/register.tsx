@@ -9,6 +9,8 @@ import { band, card, FRAME_MS, meterText, NAME, nameOf, pane, statusText } from 
 import type { Actions, Elements } from './card'
 import { median } from './progress'
 import { applyLine, editsOf, fit, newRun } from './live'
+import { CHECK_MS, GRACE_MS, isGone, procOf, psOf } from './gone'
+import type { Proc } from './gone'
 import { completedRecord, launchedRecord } from './record'
 import { Holds, sentMidTurn } from './detach'
 import { folderOf, runIdOf } from './where'
@@ -23,7 +25,11 @@ const RUNS = atom({ plugin: 'chorus', key: 'runs' } as const, [] as Run[])
  */
 const change = ($: EngineInterface, f: (list: Run[]) => Run[]): Promise<unknown> => update($, RUNS, list => fit(f(list))).catch(() => undefined)
 const OPEN = atom({ plugin: 'chorus', key: 'open' } as const, [] as string[])
-let frames: Timer | undefined
+let frames: Timer | undefined, checks: Timer | undefined
+/** The calls whose worker this copy of the module listens to. A reload of the mod ends the workers and starts this over; the rows stay. */
+const heard = new Set<string>()
+/** What the check knows of each running row: its process, once its file could be read, and how many looks in a row found it gone. */
+let looks = new Map<string, { proc?: Proc; missed: number }>()
 const PANE = 'chorus-workers'
 /** Past run times by model label, kept across sessions: what a new run's bar starts from when Claude gives no guess. */
 let history: Record<string, number[]> = {}
@@ -78,8 +84,34 @@ const toggleOf = ($: EngineInterface, id: string) => () => void update($, OPEN, 
 
 async function animate($: EngineInterface): Promise<void> {
   const running = (await read($, RUNS)).some(r => r.state === 'running')
-  if (running && frames === undefined) frames = $.clock.every(FRAME_MS, () => $.ui.invalidate('ui.render'))
-  else if (!running && frames !== undefined) { frames.cancel(); frames = undefined; $.ui.invalidate('ui.render') }
+  if (running && frames === undefined) { frames = $.clock.every(FRAME_MS, () => $.ui.invalidate('ui.render')); checks = $.clock.every(CHECK_MS, () => endGone($).catch(() => undefined)) }
+  else if (!running && frames !== undefined) { frames.cancel(); checks?.cancel(); frames = checks = undefined; $.ui.invalidate('ui.render') }
+}
+
+/**
+ * Ends the rows whose worker is gone without a last message: killed, or lost with a reload of the mod. It only looks, once every few
+ * seconds while a row runs, and two looks in a row must agree, so a last message still on its way is not overtaken.
+ */
+async function endGone($: EngineInterface): Promise<void> {
+  const rows = (await read($, RUNS)).filter(r => r.state === 'running'), now = await $.clock.now(), dir = await cacheOf($)
+  const next: typeof looks = new Map()
+  for (const r of rows) {
+    const was = looks.get(r.toolUseId)
+    next.set(r.toolUseId, { missed: was?.missed ?? 0, proc: was?.proc ?? procOf(await $.fs.read(`${dir}/runs/${runIdOf(r.toolUseId)}.json`).catch(() => undefined), r.startedAt) })
+  }
+  const procs = [...next.values()].flatMap(l => l.proc?.pid ?? [])
+  const ps = procs.length ? await $.process.run(psOf(procs), { timeoutMs: CHECK_MS - 1000 }).then(p => p.stdout, () => '') : ''
+  for (const r of rows) {
+    const l = next.get(r.toolUseId)
+    if (l === undefined) continue
+    // Without a file there is only this to go by: nobody listens to the worker any more, and it is too old to be starting.
+    const gone = l.proc ? isGone(ps, l.proc, now) : !heard.has(r.toolUseId) && now - r.startedAt > GRACE_MS
+    l.missed = gone ? l.missed + 1 : 0
+  }
+  looks = next
+  if (![...next.values()].some(l => l.missed >= 2)) return
+  await change($, list => list.map(r => (r.state === 'running' && (next.get(r.toolUseId)?.missed ?? 0) >= 2 ? { ...r, state: 'stopped' as const, endedAt: now } : r)))
+  await animate($)
 }
 
 /** ask_codex / ask_gemini: runs the bridge's command line, folds its conversation into the card as it streams, answers with its report. */
@@ -94,6 +126,7 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
   const cwd = folderOf(base, input.cwd)
   const title = typeof input.description === 'string' && input.description.trim() ? input.description.trim().slice(0, 60) : `run ${runIdOf(toolUseId)}` // a task's first words name it badly
   const guess = typeof input.expected_minutes === 'number' && input.expected_minutes > 0 ? input.expected_minutes * 60_000 : undefined
+  heard.add(toolUseId)
   await change($, list => [...list.filter(r => r.toolUseId !== toolUseId), newRun(toolUseId, worker, readOnly, Date.now(), { title, expectedMs: guess, background: input.background === true })])
   await animate($)
   const req = JSON.stringify({ task, model: input.model, effort: input.effort, edit: !readOnly, resume: input.resume, cwd, run: input.run, log: input.log })
@@ -117,6 +150,7 @@ async function ask($: EngineInterface, worker: Run['worker'], toolUseId: string,
     }
     if (buf.trim()) await fold(buf)
   } catch (err) { errText += String((err as Error)?.message ?? err) }
+  heard.delete(toolUseId)
   if (!report) {
     await change($, list => list.map(r => (r.toolUseId === toolUseId && r.state === 'running' ? { ...r, state: 'failed' as const, endedAt: Date.now() } : r)))
     report = `The ${worker} worker did not finish${errText ? `: ${errText.trim().slice(-300)}` : ''}. Do the task yourself or try again.`
@@ -163,10 +197,12 @@ async function stopRun($: EngineInterface, id: string): Promise<string> {
   try { return (JSON.parse(ran?.stdout ?? '') as { text: string }).text } catch { return 'chorus could not reach the run registry.' }
 }
 
+/** The folder the bridge keeps its run files and logs in. */
+const cacheOf = async ($: EngineInterface): Promise<string> => (await $.env.get('CHORUS_CACHE')) ?? `${(await $.env.get('HOME')) ?? '/tmp'}/.cache/chorus`
+
 /** Where a run's live log goes. The file exists, empty, before the worker starts, so it can be read at once. */
 async function logOf($: EngineInterface, id: string): Promise<string> {
-  const cache = (await $.env.get('CHORUS_CACHE')) ?? `${(await $.env.get('HOME')) ?? '/tmp'}/.cache/chorus`
-  const file = `${cache}/logs/${id}.log`
+  const file = `${await cacheOf($)}/logs/${id}.log`
   await $.process.run(['sh', '-c', 'mkdir -p "$(dirname "$1")" && : > "$1"', 'sh', file]).catch(() => undefined)
   return file
 }
@@ -197,6 +233,7 @@ export const register: Register = (on, options) => {
   const failed = (err: unknown): Asked => ({ ok: false, text: `The worker did not finish: ${String((err as Error)?.message ?? err)}`, tokens: null, ms: 0, tools: 0 })
 
   on('session.start', async ($, e, next) => {
+    await animate($).catch(() => undefined) // after a reload of the mod, rows may still say running
     if (opts.enabled === false) return next(e)
     await $.command.register({ name: 'chorus', description: 'Show routing, account headroom and the Codex and Gemini models ranked by score. models, on, off: pick which models are used. settings, set: the few options. key: your Artificial Analysis key. refresh, open, fold, workers (a pane of every worker: plan, last steps, steer, stop).' })
     await $.tool.register({

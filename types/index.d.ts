@@ -20,7 +20,8 @@ export type Run = {
   /** "gpt-6.2-astra xhigh", known once the bridge has picked. */
   label: string
   score: number | null
-  state: 'running' | 'done' | 'failed'
+  /** stopped: its process is gone and no last message came. */
+  state: 'running' | 'done' | 'failed' | 'stopped'
   startedAt: number
   endedAt?: number
   events: Ev[]

@@ -70,6 +70,7 @@ A worker called in the foreground belongs to the turn that started it: if you in
 - `/chorus workers`, a pane of every worker of the session: plan, last steps, a box to steer each running one, and stop
 - when a background worker finishes after a minute or more: a toast and a notification; if Claude's turn is still running, a row in the transcript says it is done before its report arrives
 - on a phone, the card as a card under the call
+- a worker whose process is gone without a last word (killed, or lost when the mod reloads) ends as `stopped` within seconds, its steps kept
 
 **The progress guess.** Each worker is asked, outside its task, to keep its plan current and to write `progress: NN%` at milestones. The bar takes the plan's share done (half a step for the one in hand) or the worker's own number, whichever is higher; before either, the time it has had against `expected_minutes` (Claude's guess) or the median of past runs on that model, at most 60%. It never goes back, and waits at 95% until the worker is done. The time left comes from its rate.
 

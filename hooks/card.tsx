@@ -23,7 +23,7 @@ export function summary(r: Run, now: number, room: number): string {
     return last ? fit(`${last.kind === 'say' ? '·' : last.kind === 'edit' ? '✎' : '▸'} ${last.text}`, room) : 'starting'
   }
   const edits = editsOf(r)
-  return [r.state === 'done' ? 'done' : 'failed', r.commits ? `${r.commits} commit${r.commits === 1 ? '' : 's'}` : '', edits ? `${edits} edit${edits === 1 ? '' : 's'}` : '', r.tokens ? `${kTok(r.tokens)} tok` : '', r.readOnly ? 'read-only' : ''].filter(Boolean).join(' · ')
+  return [r.state, r.commits ? `${r.commits} commit${r.commits === 1 ? '' : 's'}` : '', edits ? `${edits} edit${edits === 1 ? '' : 's'}` : '', r.tokens ? `${kTok(r.tokens)} tok` : '', r.readOnly ? 'read-only' : ''].filter(Boolean).join(' · ')
 }
 
 /** The step in hand: the plan's current step, else the last thing it ran. */
@@ -95,7 +95,7 @@ export function card(el: Elements, r: Run, now: number, width: number, isOpen: b
         <Text color={markTone}>{mark}</Text>
         <Text color="subtle">{clock((r.endedAt ?? now) - r.startedAt)}</Text>
         {meterOf(el, r, now, tone)}
-        {isOpen ? null : <Text color="subtle" wrap="truncate-end">{`· ${summary(r, now, Math.max(10, inner - title.length - 40))}`}</Text>}
+        {isOpen && r.state !== 'stopped' ? null : <Text color="subtle" wrap="truncate-end">{`· ${summary(r, now, Math.max(10, inner - title.length - 40))}`}</Text>}
       </Box>
       <Button key={`fold-${r.toolUseId}`} plain dimColor label={isOpen ? 'fold ▴' : 'show ▾'} onPress={toggle} />
     </Box>
