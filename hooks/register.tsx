@@ -8,7 +8,7 @@ import type { Stored } from './settings.ts'
 import { band, card, FRAME_MS, meterText, NAME, nameOf, pane, statusText } from './card'
 import type { Actions, Elements } from './card'
 import { median } from './progress'
-import { applyLine, editsOf, fit, newRun } from './live'
+import { applyLine, editsOf, fit, MAX_STORED, newRun } from './live'
 import { CHECK_MS, GRACE_MS, isGone, procOf, psOf } from './gone'
 import type { Proc } from './gone'
 import { completedRecord, launchedRecord } from './record'
@@ -20,10 +20,11 @@ import type { Config, Decision, State } from './route'
 
 const RUNS = atom({ plugin: 'chorus', key: 'runs' } as const, [] as Run[])
 /**
- * Every change to the runs goes through here: the list is kept within what the engine stores, and a change that cannot be stored
- * costs the card a line, never the worker its life.
+ * Every change to the runs goes through here: the list is kept within what the engine stores, one it refuses all the same is trimmed
+ * much harder, and a change that still cannot be stored costs the card a line, never the worker its life.
  */
-const change = ($: EngineInterface, f: (list: Run[]) => Run[]): Promise<unknown> => update($, RUNS, list => fit(f(list))).catch(() => undefined)
+const change = ($: EngineInterface, f: (list: Run[]) => Run[]): Promise<unknown> =>
+  update($, RUNS, list => fit(f(list))).catch(() => update($, RUNS, list => fit(f(list), MAX_STORED / 10))).catch(() => undefined)
 const OPEN = atom({ plugin: 'chorus', key: 'open' } as const, [] as string[])
 let frames: Timer | undefined, checks: Timer | undefined
 /** The calls whose worker this copy of the module listens to. A reload of the mod ends the workers and starts this over; the rows stay. */

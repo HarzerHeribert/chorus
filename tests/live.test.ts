@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyLine, editsOf, fit, MAX_WEIGHT, newRun, weightOf } from '../hooks/live.ts'
+import { applyLine, editsOf, fit, MAX_STORED, newRun, sizeOf } from '../hooks/live.ts'
 
 const feed = (lines: object[]) => lines.reduce((r, l, i) => applyLine(r, JSON.stringify(l), 1000 + i), newRun('t1', 'codex', false, 1000))
 
@@ -46,7 +46,23 @@ test('a light list is left alone, and old finished runs give way before running 
   const step = { e: { kind: 'say', text: 'x'.repeat(1000) } }, done = { done: { ok: true, answer: 'kept' } }
   const old = applyLine(feed(Array.from({ length: 50 }, () => step)), JSON.stringify(done), 1), now = { ...feed(Array.from({ length: 50 }, () => step)), toolUseId: 't2' }
   const list = [old, now]
-  assert.equal(fit(list), list); assert.ok(weightOf(old) + weightOf(now) < MAX_WEIGHT)
+  assert.equal(fit(list), list); assert.equal(sizeOf(old) + sizeOf(now) + 1, JSON.stringify(list).length); assert.ok(JSON.stringify(list).length < MAX_STORED)
   const out = fit(list, 60_000)
   assert.equal(out.length, 2); assert.equal(out[0]?.events.length, 0); assert.equal(out[0]?.answer, 'kept'); assert.equal(out[1]?.events.length, 50)
+})
+test('what is stored is measured as it is stored: a binary printed to the terminal weighs six characters for each one', () => {
+  const binary = '\u0000\u0001'.repeat(300), LIMIT = 4_194_304
+  let list = [] as ReturnType<typeof newRun>[]
+  for (let n = 0; n < 12; n++) {
+    list = fit([...list, newRun(`t${n}`, 'codex', false, n)])
+    for (let i = 0; i < 400; i++) list = fit(list.map(r => (r.toolUseId === `t${n}` ? applyLine(r, JSON.stringify({ e: { kind: 'command-done', text: `c${i}`, exit: 1, output: binary } }), i) : r)))
+    assert.ok(JSON.stringify(list).length < LIMIT, `run ${n}: ${JSON.stringify(list).length}`)
+  }
+  assert.equal(list.filter(r => r.state === 'running').length, 12)
+})
+test('one running worker whose single step is larger than all there is room for is cut, not lost', () => {
+  const huge = feed([{ e: { kind: 'plan', text: 'p'.repeat(3_000_000), items: Array.from({ length: 50 }, () => ({ status: 'todo', step: '"'.repeat(50_000) })) } }, { e: { kind: 'say', text: '\u0007'.repeat(900_000) } }])
+  const out = fit([huge])
+  assert.ok(JSON.stringify(out).length < 4_194_304, `${JSON.stringify(out).length}`)
+  assert.equal(out[0]?.state, 'running'); assert.ok(out[0]?.events.at(-1)?.text.startsWith('\u0007'))
 })
